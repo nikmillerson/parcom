@@ -5,7 +5,7 @@
 using namespace std;
 
 int main() {
-    // Пример графа с 4 вершинами
+    // Пример
     vector<vector<int>> graph = {
         {0, 3, INT_MAX, 5},
         {2, 0, INT_MAX, 4},

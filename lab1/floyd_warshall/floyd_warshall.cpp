@@ -41,26 +41,24 @@ void FloydWarshall::run() {
     vector<int> columnK(n);
     vector<int> nextToK(n);
 
-    barrier syncPoint(numThreads);
+    atomic<int> nextRow(0);
+    barrier syncPoint(numThreads, [&nextRow]() noexcept {
+        nextRow.store(0);
+    });
     vector<thread> workers;
     vector<exception_ptr> exceptions(numThreads);
     atomic<bool> failed(false);
     workers.reserve(numThreads);
 
     for (unsigned int threadId = 0; threadId < numThreads; threadId++) {
-        int begin = n * static_cast<int>(threadId) / static_cast<int>(numThreads);
-        int end = n * static_cast<int>(threadId + 1) / static_cast<int>(numThreads);
-
-        workers.emplace_back([&, threadId, begin, end]() {
+        workers.emplace_back([&, threadId]() {
             for (int k = 0; k < n; k++) {
                 try {
                     if (!failed.load()) {
-                        // Каждый поток подготавливает свою часть снимков.
-                        // Блоки не пересекаются и отличаются не более чем на
-                        // один элемент.
-                        for (int index = begin; index < end; index++) {
+                        int index;
+                        while ((index = nextRow.fetch_add(1)) < n) {
                             columnK[index] = dist[index][k];
-                            rowK[index] = dist[k][index];
+                            rowK[index] = dist[k][index];  //Свободный поток забирает следующую строку
                             nextToK[index] = next[index][k];
                         }
                     }
@@ -69,12 +67,13 @@ void FloydWarshall::run() {
                     failed.store(true);
                 }
 
-                // Все снимки должны быть готовы до обновления матрицы.
+                //готовим все сникм до обновления матрицы
                 syncPoint.arrive_and_wait();
 
                 try {
                     if (!failed.load()) {
-                        for (int i = begin; i < end; i++) {
+                        int i;
+                        while ((i = nextRow.fetch_add(1)) < n) {
                             if (columnK[i] == INT_MAX) {
                                 continue;
                             }
@@ -92,9 +91,6 @@ void FloydWarshall::run() {
                     exceptions[threadId] = current_exception();
                     failed.store(true);
                 }
-
-                // Следующая итерация k начнётся только после завершения всех
-                // записей текущей итерации.
                 syncPoint.arrive_and_wait();
             }
         });

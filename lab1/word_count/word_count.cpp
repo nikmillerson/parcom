@@ -15,7 +15,6 @@
 #include <filesystem>
 #include <cstdint>
 #include <stdexcept>
-#include <future>
 #include <memory>
 
 constexpr std::size_t BLOCK_SIZE = 256 * 1024;
@@ -29,13 +28,11 @@ std::string toLower(const std::string& str) {
     return result;
 }
 
-std::string_view cleanWord(std::string_view word) {
-    // Удаляем знаки препинания в начале слова
+std::string_view cleanWord(std::string_view word) { //функция для удаления знаков препинапия
     while (!word.empty() && std::ispunct(static_cast<unsigned char>(word.front()))) {
         word.remove_prefix(1);
     }
 
-    // Удаляем знаки препинания в конце слова
     while (!word.empty() && std::ispunct(static_cast<unsigned char>(word.back()))) {
         word.remove_suffix(1);
     }
@@ -52,11 +49,52 @@ bool compareWordCount(const WordCount& a, const WordCount& b) {
     return a.count != b.count ? a.count > b.count : a.word < b.word;
 }
 
-// Читаем блок байтов и дочитываем последнее слово, чтобы не разорвать его.
+
+template <typename Function>
+void runLimitedTasks(std::size_t taskCount, std::size_t threadLimit, //выполняет задачи только по заданному заранее числу потоков
+                     Function task) {
+    if (taskCount == 0) {
+        return;
+    }
+
+    const std::size_t workerCount =
+        std::min(taskCount, std::max<std::size_t>(1, threadLimit));
+    std::atomic<std::size_t> nextTask{0};
+    std::atomic<bool> failed{false};
+    std::vector<std::exception_ptr> exceptions(workerCount);
+
+    {
+        std::vector<std::jthread> workers;
+        workers.reserve(workerCount);
+        for (std::size_t worker = 0; worker < workerCount; ++worker) {
+            workers.emplace_back([&, worker]() {
+                try {
+                    while (!failed.load()) {
+                        const std::size_t index = nextTask.fetch_add(1);
+                        if (index >= taskCount) {
+                            break;
+                        }
+                        task(index);
+                    }
+                } catch (...) {
+                    exceptions[worker] = std::current_exception();
+                    failed.store(true);
+                }
+            });
+        }
+    }
+
+    for (const auto& exception : exceptions) {
+        if (exception) {
+            std::rethrow_exception(exception);
+        }
+    }
+}
+
 bool readBlock(std::ifstream& file, std::string& block) {
     block.resize(BLOCK_SIZE);
     file.read(block.data(), static_cast<std::streamsize>(block.size()));
-    block.resize(static_cast<std::size_t>(file.gcount()));
+    block.resize(static_cast<std::size_t>(file.gcount())); //читаем блок байтов и дочитываем последнее слово,дабы не разорвать его
     char c;
     while (!block.empty() &&
            !std::isspace(static_cast<unsigned char>(block.back())) && file.get(c)) {
@@ -67,16 +105,15 @@ bool readBlock(std::ifstream& file, std::string& block) {
 
 using LocalMap = std::pmr::map<std::pmr::string, std::uint64_t, std::less<>>;
 
-// Отдельный объект на каждый поток: словарь и его пул памяти не разделяются.
 struct WorkerData {
     std::pmr::unsynchronized_pool_resource pool;
-    LocalMap counts;
+    LocalMap counts; //делаем отдлельный поток на каждый объект
 
     WorkerData() : counts(&pool) {}
 };
 
 void countWordsInBlock(const std::string& block, LocalMap& counts) {
-    // Одна нормализация блока вместо выделения новой строки для каждого слова
+    //одна нормализация блока вместо выделения новой строки для каждого слова
     const std::string lower = toLower(block);
     std::size_t pos = 0;
     while (pos < lower.size()) {
@@ -117,20 +154,20 @@ void mergeMaps(LocalMap& destination, LocalMap& source) {
     source.clear();
 }
 
-// На каждом шаге независимые пары словарей объединяются одновременно.
-void parallelMerge(std::vector<std::unique_ptr<WorkerData>>& workerData) {
+void parallelMerge(std::vector<std::unique_ptr<WorkerData>>& workerData,
+                   std::size_t threadLimit) {
     for (std::size_t step = 1; step < workerData.size(); step *= 2) {
-        std::vector<std::future<void>> tasks;
+        std::vector<std::size_t> leftIndexes;
         for (std::size_t left = 0; left + step < workerData.size();
              left += 2 * step) {
-            tasks.emplace_back(std::async(std::launch::async, [&, left, step]() {
-                mergeMaps(workerData[left]->counts,
-                          workerData[left + step]->counts);
-            }));
+            leftIndexes.push_back(left); //объединяем словари
         }
-        for (auto& task : tasks) {
-            task.get();
-        }
+        runLimitedTasks(leftIndexes.size(), threadLimit,
+                        [&](std::size_t taskIndex) {
+            const std::size_t left = leftIndexes[taskIndex];
+            mergeMaps(workerData[left]->counts,
+                      workerData[left + step]->counts);
+        });
         if (step > workerData.size() / 2) {
             break;
         }
@@ -149,34 +186,26 @@ void parallelSort(std::vector<WordCount>& values, std::size_t threadCount) {
         borders[i] = values.size() * i / partCount;
     }
 
-    std::vector<std::future<void>> tasks;
-    for (std::size_t part = 0; part < partCount; ++part) {
-        tasks.emplace_back(std::async(std::launch::async, [&, part]() {
-            std::sort(values.begin() + borders[part],
-                      values.begin() + borders[part + 1], compareWordCount);
-        }));
-    }
-    for (auto& task : tasks) {
-        task.get();
-    }
-
-    // Объединяем уже отсортированные части попарно и параллельно.
+    runLimitedTasks(partCount, threadCount, [&](std::size_t part) {
+        std::sort(values.begin() + borders[part],
+                  values.begin() + borders[part + 1], compareWordCount);
+    });
     for (std::size_t step = 1; step < partCount; step *= 2) {
-        tasks.clear();
+        std::vector<std::size_t> leftIndexes;
         for (std::size_t left = 0; left + step < partCount;
              left += 2 * step) {
+            leftIndexes.push_back(left); //объединяем параллельно уже отсортированные части
+        }
+        runLimitedTasks(leftIndexes.size(), threadCount,
+                        [&](std::size_t taskIndex) {
+            const std::size_t left = leftIndexes[taskIndex];
             const std::size_t middle = borders[left + step];
-            const std::size_t right = borders[std::min(left + 2 * step, partCount)];
-            tasks.emplace_back(std::async(std::launch::async,
-                                          [&, left, middle, right]() {
-                std::inplace_merge(values.begin() + borders[left],
-                                   values.begin() + middle,
-                                   values.begin() + right, compareWordCount);
-            }));
-        }
-        for (auto& task : tasks) {
-            task.get();
-        }
+            const std::size_t right =
+                borders[std::min(left + 2 * step, partCount)];
+            std::inplace_merge(values.begin() + borders[left],
+                               values.begin() + middle,
+                               values.begin() + right, compareWordCount);
+        });
         if (step > partCount / 2) {
             break;
         }
@@ -214,14 +243,16 @@ int main(int argc, char* argv[]) try {
 
     file.exceptions(std::ios::badbit);
     const auto fileSize = std::filesystem::file_size(filename);
-    std::size_t threadCount = argc > 3
+    const std::size_t hardwareLimit =
+        std::max(1u, std::thread::hardware_concurrency());
+    const std::size_t requestedThreads = argc > 3
         ? static_cast<std::size_t>(positiveNumber(argv[3]))
-        : std::max(1u, std::thread::hardware_concurrency());
+        : hardwareLimit;
+    std::size_t threadCount = std::min(requestedThreads, hardwareLimit);
     if (fileSize == 0) {
         threadCount = 0;
     } else {
-        // Округляем число блоков вверх: непустой файл всегда получит хотя бы поток.
-        const std::uintmax_t blockCount = 1 + (fileSize - 1) / BLOCK_SIZE;
+        const std::uintmax_t blockCount = 1 + (fileSize - 1) / BLOCK_SIZE; //округление числа блоков тут
         threadCount = static_cast<std::size_t>(
             std::min<std::uintmax_t>(threadCount, blockCount));
     }
@@ -249,8 +280,7 @@ int main(int argc, char* argv[]) try {
                                 break;
                             }
                         }
-                        // Подсчёт выполняется без блокировок в словаре этого потока.
-                        countWordsInBlock(block, workerData[t]->counts);
+                        countWordsInBlock(block, workerData[t]->counts); //выполняем подсчёт без блокировок
                     }
                 } catch (...) {
                     failed.store(true);
@@ -261,7 +291,6 @@ int main(int argc, char* argv[]) try {
                 }
             });
         }
-        // std::jthread автоматически присоединяются при выходе из этой области.
     }
     if (error) {
         std::rethrow_exception(error);
@@ -269,7 +298,7 @@ int main(int argc, char* argv[]) try {
     std::cerr << "Рабочих потоков: " << threadCount << '\n';
     file.close();
 
-    parallelMerge(workerData);
+    parallelMerge(workerData, threadCount);
 
     std::vector<WordCount> wordCounts;
     if (!workerData.empty()) {
@@ -282,7 +311,6 @@ int main(int argc, char* argv[]) try {
 
     parallelSort(wordCounts, threadCount);
 
-    // Выводим результаты
     std::cout << "Топ-" << topN << " самых частых слов в файле '" << filename << "':" << std::endl;
     std::cout << std::setw(20) << std::left << "Слово" << "Количество" << std::endl;
     std::cout << std::string(30, '-') << std::endl;
