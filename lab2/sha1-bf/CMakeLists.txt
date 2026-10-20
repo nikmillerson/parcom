@@ -1,0 +1,7 @@
+cmake_minimum_required(VERSION 3.10)
+project(sha1_bruteforce LANGUAGES CXX)
+set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+find_package(OpenMP REQUIRED)
+add_executable(sha1_bruteforce sha1_bruteforce.cpp main.cpp)
+target_link_libraries(sha1_bruteforce PRIVATE OpenMP::OpenMP_CXX)
