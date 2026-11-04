@@ -1,0 +1,15 @@
+data/0/log_files/auth.log
+data/0/log_files/system.log
+data/0/log_files/network.log
+data/0/config_files/system.conf
+data/0/config_files/network.conf
+data/0/memory_dumps/process1.mem
+data/0/memory_dumps/process2.mem
+data/0/network_captures/capture1.pcap
+data/0/network_captures/capture2.pcap
+data/0/registry_dumps/user.reg
+data/0/registry_dumps/system.reg
+data/0/temp_files/temp1.tmp
+data/0/temp_files/temp2.tmp
+data/0/browser_history/history.dat
+data/0/email_archive/emails.mbox

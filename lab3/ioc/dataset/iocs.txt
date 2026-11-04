@@ -1,0 +1,8 @@
+hash;malware_hash_12345;Known ransomware signature;CRITICAL
+domain;evil-domain.com;C&C server domain;HIGH
+ip;192.168.77.100;Malicious IP address;HIGH
+string;ransomware;Ransomware signature string;MEDIUM
+hash;trojan_hash_67890;Trojan horse signature;HIGH
+domain;suspicious-site.org;Phishing domain;MEDIUM
+ip;10.0.99.200;Botnet C&C server;CRITICAL
+string;backdoor;Backdoor signature;HIGH

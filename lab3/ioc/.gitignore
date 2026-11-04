@@ -1,0 +1,8 @@
+build*/
+__pycache__/
+ioc_report.txt
+ioc_report.log
+ioc_bench.txt
+ioc_bench.log
+dataset_bench/
+reports/

@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<targets>
+  <!-- Замените dvwa на адрес учебного стенда, доступный из каждого worker. -->
+  <target>
+    <url>http://dvwa/vulnerabilities/sqli/?id=1&amp;Submit=Submit</url>
+    <data></data>
+  </target>
+  <target>
+    <url>http://dvwa/vulnerabilities/sqli_blind/?id=1&amp;Submit=Submit</url>
+    <data></data>
+  </target>
+</targets>

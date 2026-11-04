@@ -1,0 +1,3 @@
+PROCESS: svchost
+MODULE: ransomware_payload.dll
+HASH: malware_hash_12345

@@ -1,0 +1,3 @@
+PROCESS: explorer
+STRING: backdoor detected in memory
+HASH: trojan_hash_67890

@@ -1,0 +1,4 @@
+build*/
+cookies.txt
+sqlmap_report.txt
+run*.log
