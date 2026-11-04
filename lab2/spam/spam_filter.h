@@ -5,6 +5,7 @@
 #include <vector>
 #include <unordered_map>
 #include <utility>
+#include <shared_mutex>
 
 class SpamFilter {
 private:
@@ -17,9 +18,12 @@ private:
     int totalSpam = 0;
     int totalHam = 0;
     double alpha = 1.0;
+    mutable std::shared_mutex modelMutex;
 
-    std::vector<std::string> tokenize(const std::string& text);
-    std::string toLower(const std::string& str);
+    static std::vector<std::string> tokenize(const std::string& text);
+    static std::string toLower(const std::string& str);
+    // Вызываются только при уже захваченном modelMutex.
+    bool classifyUnlocked(const std::string& email) const;
     void addMessage(const std::string& text, bool isSpam);
     static std::pair<std::string, std::string> parseCsvLine(const std::string& line);
 
@@ -29,9 +33,9 @@ public:
     // Обучение и оценка по CSV в формате датасета UCI (Category,Message)
     void trainFromCsv(const std::string& csvFile);
     // Классификация контрольной выборки из CSV, возвращает accuracy
-    double evaluate(const std::string& csvFile);
-    bool classify(const std::string& email);
-    void saveModel(const std::string& filename);
+    double evaluate(const std::string& csvFile) const;
+    bool classify(const std::string& email) const;
+    void saveModel(const std::string& filename) const;
     void loadModel(const std::string& filename);
 };
 
