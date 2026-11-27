@@ -1,4 +1,9 @@
 #include <mpi.h>
+#ifdef USE_ULFM
+#include <mpi-ext.h>
+#endif
+#include <cstdlib>
+#include <thread>
 #include <fcntl.h>
 #include <sys/stat.h>
 #include <unistd.h>
@@ -20,14 +25,17 @@
 
 namespace fs = std::filesystem;
 using Count = std::uint64_t;
-enum Tag { TASK = 1, RESULT, STOP };
+enum Tag { TASK = 1, RESULT, STOP, BODY };
 enum Level { DEBUG, INFO, WARN, ERROR };
 struct IOCPattern { std::string type, value, description, severity; };
-struct Task { int file; Count offset, length, size; };
+struct Task {
+    int file; Count offset, length, size;
+    std::int64_t mtimeSec = 0; int mtimeNsec = -1;
+};
 struct Hit { int pattern; Count count, first; };
 struct ScanResult { bool success = false; double seconds = 0; std::string error; std::vector<Hit> hits; };
 struct Skipped : std::runtime_error { using std::runtime_error::runtime_error; };
-struct Config { std::string sources, report = "ioc_report.txt"; std::vector<std::string> feeds; Count block = 1024*1024; int level = INFO; };
+struct Config { std::string sources, report = "ioc_report.txt"; std::vector<std::string> feeds; Count block = 1024*1024; int level = INFO; int workerTimeout = 120; bool checkMtime = false; };
 
 class Logger {
     int threshold = INFO;
@@ -113,11 +121,12 @@ std::vector<std::string> splitLine(const std::string& line) {
     }
 }
 Config readConfig(int argc, char** argv) {
-    if (argc < 3) throw std::runtime_error("Запуск: mpi_ioc sources.txt iocs.txt [ещё_базы.txt] [--log-level INFO] [--block-mib 1] [--report ioc_report.txt]");
+    if (argc < 3) throw std::runtime_error("Запуск: mpi_ioc sources.txt iocs.txt [ещё_базы.txt] [--log-level INFO] [--block-mib 1] [--worker-timeout 120] [--check-mtime] [--report ioc_report.txt]");
     Config c; c.sources = argv[1];
     for (int i = 2; i < argc; ++i) {
         std::string arg = argv[i];
         if (arg.rfind("--", 0) != 0) { c.feeds.push_back(arg); continue; }
+        if (arg == "--check-mtime") { c.checkMtime = true; continue; }
         if (++i == argc) throw std::runtime_error("Нет значения опции " + arg);
         std::string value = argv[i];
         if (arg == "--report") c.report = value;
@@ -126,6 +135,10 @@ Config readConfig(int argc, char** argv) {
             auto it = std::find(levels.begin(), levels.end(), value);
             if (it == levels.end()) throw std::runtime_error("Неизвестный уровень журнала");
             c.level = static_cast<int>(it-levels.begin());
+        } else if (arg == "--worker-timeout") {
+            if (value.empty() || value.size()>5 || value.find_first_not_of("0123456789")!=std::string::npos ||
+                (c.workerTimeout=std::stoi(value))<1 || c.workerTimeout>86400)
+                throw std::runtime_error("--worker-timeout: целое число секунд от 1 до 86400");
         } else if (arg == "--block-mib") {
             if (value.empty() || value.find_first_not_of("0123456789") != std::string::npos)
                 throw std::runtime_error("Размер блока должен быть целым числом");
@@ -189,6 +202,9 @@ public:
             FD fd(openRegular(path)); struct stat before{}, after{};
             if (fstat(fd.value,&before) || before.st_size<0 || static_cast<Count>(before.st_size)!=task.size)
                 throw std::runtime_error("Размер файла изменился или отличается на worker: "+path);
+            if (task.mtimeNsec >= 0 && (before.st_mtim.tv_sec != task.mtimeSec ||
+                before.st_mtim.tv_nsec != task.mtimeNsec))
+                throw std::runtime_error("Метка времени отличается от исходной: " + path);
             Count bytes=std::min(task.size-task.offset,task.length+maxLength-1);
             std::string data(static_cast<size_t>(bytes),'\0'); size_t done=0;
             while (done<data.size()) {
@@ -226,29 +242,104 @@ void load_data_sources(const Config& c,std::vector<std::string>& files,std::vect
             Count needed=size==0?1:size/c.block+(size%c.block!=0);
             if(needed>1000000-tasks.size()) throw std::runtime_error("Превышен предел 1000000 блоков: "+path.string());
             int index=static_cast<int>(files.size()); files.push_back(path.string());
-            if(size==0) tasks.push_back({index,0,0,0});
+            auto addBlock = [&](Count offset, Count length) {
+                tasks.push_back({index,offset,length,size,st.st_mtim.tv_sec,
+                    c.checkMtime ? static_cast<int>(st.st_mtim.tv_nsec) : -1});
+            };
+            if(size==0) addBlock(0,0);
             for(Count offset=0;offset<size;offset+=std::min(c.block,size-offset))
-                tasks.push_back({index,offset,std::min(c.block,size-offset),size});
+                addBlock(offset,std::min(c.block,size-offset));
         } catch(const Skipped& e) { ++skipped;log.log(WARN,e.what()); }
         catch(const std::exception& e) { ++errors;log.log(ERROR,e.what()); }
     }
     std::stable_sort(tasks.begin(),tasks.end(),[](const Task& a,const Task& b){return a.length>b.length;});
     if(tasks.empty()) throw std::runtime_error("Нет доступных обычных файлов для сканирования");
 }
-void check(int code) {if(code!=MPI_SUCCESS) throw std::runtime_error("Ошибка MPI-коммуникации");}
-void sendText(const std::string& text,int dest,int tag) {
-    if(text.size()>32*1024*1024) throw std::runtime_error("MPI-сообщение больше 32 MiB");
-    check(MPI_Send(text.data(),static_cast<int>(text.size()),MPI_CHAR,dest,tag,MPI_COMM_WORLD));
+constexpr int maxMessage = 32*1024*1024;
+using Clock = std::chrono::steady_clock;
+struct MpiFailure { int code; const char* call; };
+
+void checkMpi(int code, const char* call) { if (code != MPI_SUCCESS) throw MpiFailure{code, call}; }
+#define check(call) checkMpi((call), #call)
+
+[[noreturn]] void abortRun(MPI_Comm comm, int code, const std::string& reason) {
+    std::cerr << "[ERROR] " << reason << std::endl;
+    MPI_Abort(comm, code);
+    std::_Exit(code);
 }
-std::string receiveText(int source,int tag,MPI_Status& status) {
-    check(MPI_Probe(source,tag,MPI_COMM_WORLD,&status)); int size;
-    check(MPI_Get_count(&status,MPI_CHAR,&size));
-    if(size<0 || size>32*1024*1024) throw std::runtime_error("Некорректный размер MPI-сообщения");
-    std::string text(size,'\0');
-    check(MPI_Recv(text.data(),size,MPI_CHAR,status.MPI_SOURCE,status.MPI_TAG,MPI_COMM_WORLD,MPI_STATUS_IGNORE));
+
+#ifdef USE_ULFM
+bool lostProcess(int code) {
+    int kind;
+    check(MPI_Error_class(code, &kind));
+    return kind == MPIX_ERR_PROC_FAILED || kind == MPIX_ERR_PROC_FAILED_PENDING ||
+           kind == MPIX_ERR_REVOKED;
+}
+#endif
+
+struct Deadline {
+    Clock::time_point at;
+    int worker, task;  // task == -1 означает, что ждём подтверждение остановки.
+};
+
+void checkDeadline(MPI_Comm comm, const Deadline& limit) {
+    if (Clock::now() >= limit.at)
+        abortRun(comm, 3, "Таймаут: worker=" + std::to_string(limit.worker) +
+                 (limit.task < 0 ? " ожидание STOPPED" : " ожидание RESULT блока " + std::to_string(limit.task)));
+}
+
+void waitUntil(MPI_Request& request, MPI_Status& status, MPI_Comm comm, const Deadline& limit) {
+    for (;;) {
+        checkDeadline(comm, limit);
+        int done = 0;
+        int rc = MPI_Test(&request, &done, &status);
+        if (rc != MPI_SUCCESS) {
+#ifdef USE_ULFM
+            if (lostProcess(rc)) {
+                // При PROC_FAILED_PENDING запрос может остаться активным. Его буфер
+                // должен жить до завершения запроса, в том числе при раскрутке стека.
+                if (request != MPI_REQUEST_NULL) {
+                    const int revoked = MPIX_Comm_revoke(comm);
+                    if (revoked != MPI_SUCCESS) abortRun(comm, 1, "Не удалось отозвать коммуникатор");
+                    MPI_Wait(&request, MPI_STATUS_IGNORE);
+                    if (request != MPI_REQUEST_NULL) abortRun(comm, 1, "Не удалось завершить старый запрос");
+                }
+                throw MpiFailure{rc, "MPI_Test"};
+            }
+#endif
+            abortRun(comm, 1, "Ошибка MPI_Test: " + std::to_string(rc));
+        }
+        if (done) return;
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+}
+
+void sendCommand(const std::string& text, int dest, int tag, MPI_Comm comm, const Deadline& limit) {
+    if (text.size() > maxMessage) throw std::runtime_error("Слишком большое задание");
+    MPI_Request req; MPI_Status status;
+    check(MPI_Isend(text.data(), static_cast<int>(text.size()), MPI_CHAR, dest, tag, comm, &req));
+    waitUntil(req, status, comm, limit);
+}
+
+std::string receiveCommand(MPI_Comm comm, MPI_Status& status) {
+    MPI_Message message;
+    check(MPI_Mprobe(0, MPI_ANY_TAG, comm, &message, &status));
+    int size;
+    check(MPI_Get_count(&status, MPI_CHAR, &size));
+    if (size < 0 || size > maxMessage) throw std::runtime_error("Некорректный размер задания");
+    std::string text(size, '\0');
+    check(MPI_Mrecv(text.data(), size, MPI_CHAR, &message, MPI_STATUS_IGNORE));
     return text;
 }
-void broadcast_iocs(IOCScanner& scanner,int rank) {
+
+void sendReply(const std::string& text, MPI_Comm comm) {
+    if (text.size() > maxMessage) throw std::runtime_error("Слишком большой ответ worker");
+    int size = static_cast<int>(text.size());
+    check(MPI_Send(&size, 1, MPI_INT, 0, RESULT, comm));
+    if (size) check(MPI_Send(text.data(), size, MPI_CHAR, 0, BODY, comm));
+}
+
+void broadcast_iocs(IOCScanner& scanner,int rank,MPI_Comm comm) {
     std::string text;
     if(rank==0) {
         std::ostringstream out;
@@ -257,8 +348,8 @@ void broadcast_iocs(IOCScanner& scanner,int rank) {
         text=out.str();
         if(text.size()>32*1024*1024) throw std::runtime_error("База IoC больше 32 MiB после сериализации");
     }
-    int size=static_cast<int>(text.size());check(MPI_Bcast(&size,1,MPI_INT,0,MPI_COMM_WORLD));
-    text.resize(size);check(MPI_Bcast(text.data(),size,MPI_CHAR,0,MPI_COMM_WORLD));
+    int size=static_cast<int>(text.size());check(MPI_Bcast(&size,1,MPI_INT,0,comm));
+    text.resize(size);check(MPI_Bcast(text.data(),size,MPI_CHAR,0,comm));
     if(rank!=0) {
         std::istringstream in(text); IOCPattern ioc;
         while(in>>ioc.type>>std::quoted(ioc.value)>>std::quoted(ioc.description)>>ioc.severity) {
@@ -267,19 +358,20 @@ void broadcast_iocs(IOCScanner& scanner,int rank) {
         }
     }
 }
-void worker_process(const IOCScanner& scanner) {
+void worker_process(const IOCScanner& scanner, MPI_Comm comm) {
     for(;;) {
-        MPI_Status status; auto message=receiveText(0,MPI_ANY_TAG,status);
-        if(status.MPI_TAG==STOP) return;
+        MPI_Status status; auto message=receiveCommand(comm,status);
+        if (status.MPI_TAG == STOP) { sendReply("", comm); return; }
+        if (status.MPI_TAG != TASK) throw std::runtime_error("Ожидалось задание");
         int id; Task task{};std::string path;std::istringstream in(message);
-        if(!(in>>id>>task.offset>>task.length>>task.size>>std::quoted(path)) ||
+        if(!(in>>id>>task.offset>>task.length>>task.size>>task.mtimeSec>>task.mtimeNsec>>std::quoted(path)) ||
            task.offset>task.size || task.length>task.size-task.offset || task.length>64*1024*1024)
             throw std::runtime_error("Некорректное задание");
         auto result=scanner.scan_file(path,task);
         std::ostringstream out;
         out<<id<<' '<<result.success<<' '<<result.seconds<<' '<<std::quoted(result.error)<<'\n';
         for(const auto& hit:result.hits) out<<hit.pattern<<' '<<hit.count<<' '<<hit.first<<'\n';
-        sendText(out.str(),0,RESULT);
+        sendReply(out.str(), comm);
     }
 }
 struct Summary {
@@ -295,27 +387,60 @@ struct Summary {
         }
     }
 };
-Summary master_process(const IOCScanner& scanner,const std::vector<std::string>& files,
-                       const std::vector<Task>& tasks,int size,Logger& log) {
-    Summary summary;
-    if(size==1) {
-        for(const auto& task:tasks) summary.add(task,scanner.scan_file(files[task.file],task),log,0);
-        return summary;
+void master_process(const IOCScanner& scanner, const std::vector<std::string>& files,
+                    const std::vector<Task>& tasks, int size, Logger& log, MPI_Comm comm,
+                    int timeout, Summary& summary, std::vector<char>& accepted) {
+    if (size == 1) {
+        for (size_t i=0; i<tasks.size(); ++i) if (!accepted[i]) {
+            const auto& t = tasks[i];
+            summary.add(t, scanner.scan_file(files[t.file], t), log, 0);
+            accepted[i] = true;
+        }
+        return;
     }
     std::vector<int> busy(size,-1), completed(size,0);
     std::vector<double> workTime(size,0);
-    size_t next=0,done=0;
-    auto assign=[&](int w) {
-        if(next==tasks.size()) {sendText("",w,STOP);busy[w]=-1;return;}
-        int id=static_cast<int>(next++);busy[w]=id;const auto& task=tasks[id];
+    std::set<std::pair<Clock::time_point,int>> pending;
+    std::vector<Clock::time_point> due(size);
+    auto earliest = [&]() {
+        auto [time, w] = *pending.begin();
+        return Deadline{time, w, busy[w]};
+    };
+    size_t next = 0;
+    auto assign = [&](int w) {
+        while (next < tasks.size() && accepted[next]) ++next;
+        due[w] = Clock::now() + std::chrono::seconds(timeout);
+        pending.emplace(due[w], w);
+        if (next == tasks.size()) {
+            busy[w] = -1;
+            sendCommand("", w, STOP, comm, earliest());
+            return;
+        }
+        int id=static_cast<int>(next++); busy[w]=id;
+        const auto& task=tasks[id];
         std::ostringstream out;
-        out<<id<<' '<<task.offset<<' '<<task.length<<' '<<task.size<<' '<<std::quoted(files[task.file]);
-        sendText(out.str(),w,TASK);
+        out<<id<<' '<<task.offset<<' '<<task.length<<' '<<task.size<<' '<<task.mtimeSec<<' '<<task.mtimeNsec<<' '<<std::quoted(files[task.file]);
+        sendCommand(out.str(), w, TASK, comm, earliest());
         log.log(DEBUG,"TASK="+std::to_string(id)+" bytes="+std::to_string(task.length),w);
     };
-    for(int w=1;w<size;++w) assign(w);
-    while(done<tasks.size()) {
-        MPI_Status status;auto message=receiveText(MPI_ANY_SOURCE,RESULT,status);
+    for (int w=1; w<size; ++w) assign(w);
+    while (!pending.empty()) {
+        int bytes = 0, count;
+        MPI_Request req; MPI_Status status;
+        check(MPI_Irecv(&bytes, 1, MPI_INT, MPI_ANY_SOURCE, RESULT, comm, &req));
+        waitUntil(req, status, comm, earliest());
+        const int sender = status.MPI_SOURCE;
+        check(MPI_Get_count(&status, MPI_INT, &count));
+        if (count != 1 || sender <= 0 || sender >= size || !pending.count({due[sender],sender}) ||
+            bytes < 0 || bytes > maxMessage || ((busy[sender] == -1) != (bytes == 0)))
+            throw std::runtime_error("Некорректный заголовок ответа");
+        if (!bytes) { pending.erase({due[sender],sender}); continue; }
+        std::string message(bytes, '\0');
+        check(MPI_Irecv(message.data(), bytes, MPI_CHAR, sender, BODY, comm, &req));
+        waitUntil(req, status, comm, earliest());
+        check(MPI_Get_count(&status, MPI_CHAR, &count));
+        if (count != bytes) throw std::runtime_error("Неполный ответ worker");
+        pending.erase({due[sender],sender});
         int id;ScanResult result;std::istringstream in(message);
         if(!(in>>id>>result.success>>result.seconds>>std::quoted(result.error)) || id<0 ||
            id>=static_cast<int>(tasks.size()) || id!=busy[status.MPI_SOURCE])
@@ -328,13 +453,12 @@ Summary master_process(const IOCScanner& scanner,const std::vector<std::string>&
         }
         int w=status.MPI_SOURCE;
         summary.add(tasks[id],result,log,w);
-        ++done;++completed[w];workTime[w]+=result.seconds;
+        accepted[id]=true; ++completed[w];workTime[w]+=result.seconds;
         log.log(DEBUG,"RESULT="+std::to_string(id)+" success="+std::to_string(result.success),w);
         assign(w);
     }
     for(int w=1;w<size;++w)
         log.log(INFO,"Blocks="+std::to_string(completed[w])+" WorkSeconds="+std::to_string(workTime[w]),w);
-    return summary;
 }
 void generate_ioc_report(const Config& c,const IOCScanner& scanner,const std::vector<std::string>& files,
                          const Summary& summary,int skipped,int errors,size_t blocks,double seconds) {
@@ -359,10 +483,14 @@ void generate_ioc_report(const Config& c,const IOCScanner& scanner,const std::ve
     std::cout<<totals.str()<<"Report: "<<fs::absolute(c.report)<<std::endl;
 }
 int main(int argc,char** argv) {
-    MPI_Init(&argc,&argv);
-    MPI_Comm_set_errhandler(MPI_COMM_WORLD,MPI_ERRORS_RETURN);
-    int rank,size;MPI_Comm_rank(MPI_COMM_WORLD,&rank);MPI_Comm_size(MPI_COMM_WORLD,&size);
+    if (MPI_Init(&argc, &argv) != MPI_SUCCESS) return 1;
+    MPI_Comm comm = MPI_COMM_NULL;
+    int rank = -1, size = 0;
     try {
+        check(MPI_Comm_set_errhandler(MPI_COMM_WORLD, MPI_ERRORS_RETURN));
+        check(MPI_Comm_dup(MPI_COMM_WORLD, &comm));
+        check(MPI_Comm_rank(comm, &rank));
+        check(MPI_Comm_size(comm, &size));
         Config config;Logger log;IOCScanner scanner;
         std::vector<std::string> files;std::vector<Task> tasks;
         int valid=1,skipped=0,errors=0;
@@ -375,19 +503,70 @@ int main(int argc,char** argv) {
                         " Files="+std::to_string(files.size())+" Blocks="+std::to_string(tasks.size()));
             } catch(const std::exception& e) {std::cerr<<"[ERROR] "<<e.what()<<std::endl;valid=0;}
         }
-        check(MPI_Bcast(&valid,1,MPI_INT,0,MPI_COMM_WORLD));
-        if(!valid) {MPI_Finalize();return 1;}
-        broadcast_iocs(scanner,rank);
+        check(MPI_Bcast(&valid,1,MPI_INT,0,comm));
+        if (!valid) { check(MPI_Comm_free(&comm)); MPI_Finalize(); return 1; }
+        broadcast_iocs(scanner,rank,comm);
         double start=MPI_Wtime(); Summary summary;
-        if(rank==0) summary=master_process(scanner,files,tasks,size,log);
-        else worker_process(scanner);
+        std::vector<char> accepted(tasks.size(), false);
+#ifdef USE_ULFM
+        const int originalRank = rank;
+        unsigned sameSizeRevokes = 0;
+#endif
+        for (;;) {
+            try {
+                if (rank==0) master_process(scanner,files,tasks,size,log,comm,config.workerTimeout,summary,accepted);
+                else worker_process(scanner,comm);
+#ifdef USE_ULFM
+                // STOP закрывает работу одного ранга. Рабочий может уйти в финал
+                // только после того, как диспетчер подтвердил завершение всей очереди.
+                int closed = (rank == 0);
+                check(MPI_Bcast(&closed, 1, MPI_INT, 0, comm));
+                int ok = 1;
+                check(MPIX_Comm_agree(comm, &ok));
+#endif
+                break;
+            } catch (const MpiFailure& failure) {
+#ifdef USE_ULFM
+                if (!lostProcess(failure.code)) throw;
+                check(MPIX_Comm_revoke(comm));
+                MPI_Comm repaired;
+                check(MPIX_Comm_shrink(comm, &repaired));
+                check(MPI_Comm_free(&comm));
+                comm = repaired;
+                check(MPI_Comm_set_errhandler(comm, MPI_ERRORS_RETURN));
+                const int oldSize = size;
+                check(MPI_Comm_rank(comm, &rank));
+                check(MPI_Comm_size(comm, &size));
+                int firstOriginal;
+                check(MPI_Allreduce(&originalRank, &firstOriginal, 1, MPI_INT, MPI_MIN, comm));
+                sameSizeRevokes = oldSize == size ? sameSizeRevokes + 1 : 0;
+                if (firstOriginal != 0 || sameSizeRevokes >= 3) {
+                    if (!rank) std::cerr << (firstOriginal != 0 ? "Утрачен диспетчер и его очередь"
+                        : "Три отзыва подряд без изменения состава") << std::endl;
+                    check(MPI_Comm_free(&comm)); MPI_Finalize(); return 4;
+                }
+                if (!rank) log.log(WARN, "Новый коммуникатор: рангов=" + std::to_string(size) +
+                    ". Повторяем только неподтверждённые блоки.");
+#else
+                (void)failure;
+                throw;
+#endif
+            }
+        }
         int exitCode=0;
         if(rank==0) {
             generate_ioc_report(config,scanner,files,summary,skipped,errors,tasks.size(),MPI_Wtime()-start);
             exitCode=summary.failed || errors ? 2 : 0;
         }
-        check(MPI_Bcast(&exitCode,1,MPI_INT,0,MPI_COMM_WORLD));
-        MPI_Finalize();return exitCode;
-    } catch(const std::exception& e) {std::cerr<<"[ERROR] rank="<<rank<<' '<<e.what()<<std::endl;}
-    MPI_Abort(MPI_COMM_WORLD,1);return 1;
+        check(MPI_Bcast(&exitCode,1,MPI_INT,0,comm));
+        check(MPI_Comm_free(&comm));
+        MPI_Finalize(); return exitCode;
+    } catch (const MpiFailure& failure) {
+        char why[MPI_MAX_ERROR_STRING]; int n = 0;
+        MPI_Error_string(failure.code, why, &n);
+        abortRun(comm == MPI_COMM_NULL ? MPI_COMM_WORLD : comm, 1,
+                 "rank=" + std::to_string(rank) + ": " + failure.call + ": " + std::string(why, n));
+    } catch (const std::exception& e) {
+        abortRun(comm == MPI_COMM_NULL ? MPI_COMM_WORLD : comm, 1, "rank=" + std::to_string(rank) + ": " + e.what());
+    }
 }
