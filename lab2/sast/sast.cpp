@@ -12,8 +12,6 @@
 #include <omp.h>
 #include <iterator>
 #include <mutex>
-#include <memory>
-#include <limits>
 
 struct SecurityIssue {
     std::string type;
@@ -25,7 +23,7 @@ struct SecurityIssue {
 
 struct CodeToken {
     std::string content;
-    std::string type;
+    std::string type;  // "dangerous_function", "sensitive_data", "potential_credential", "identifier"
     int line_number;
 };
 
@@ -71,7 +69,6 @@ private:
                     line[i] = ' ';
                 }
             }
-            //обратный слеш перед перводом строки продолжает литерал
             escaped = false;
         }
         return result;
@@ -99,69 +96,80 @@ private:
 
     void analyze_patterns(const std::vector<std::string>& source_lines,
                           const std::string& filename) {
+        if (source_lines.empty()) return;
+
         std::vector<std::size_t> borders(source_lines.size() + 1);
-        std::size_t pos = 0;     //каждый поток записывает предупреждения только в список своей строки
+        std::size_t pos = 0;
         for (std::size_t line = 0; line < source_lines.size(); ++line) {
             borders[line] = pos;
             while (pos < tokens.size() &&
                    tokens[pos].line_number == static_cast<int>(line + 1)) ++pos;
         }
         borders.back() = tokens.size();
-        // Слоты разделены на 64 байта для обычной кэш-линии x86-64 . Во время обхода каждый поток работает со своими локальными объектами.
-        struct alignas(64) WorkerResult {
+
+        auto scanLine = [&](std::size_t line, std::vector<SecurityIssue>& out) {
+            for (std::size_t i = borders[line]; i < borders[line + 1]; ++i) {
+                const auto& word = tokens[i].content;
+                const bool call = i + 1 < tokens.size() && tokens[i + 1].content == "(";
+                auto add = [&](const std::string& type, const std::string& text) {
+                    out.push_back({type, text + word,
+                        static_cast<int>(line + 1), source_lines[line], filename});
+                };
+                if (call && (word == "strcpy" || word == "strcat" || word == "gets"))
+                    add("BUFFER_OVERFLOW", "Небезопасная функция: ");
+                if (call && (word == "printf" || word == "sprintf" || word == "scanf"))
+                    add("FORMAT_STRING", "Проверить форматную строку: ");
+                if (call && (word == "system" || word == "popen"))
+                    add("COMMAND_INJECTION", "Проверить системную команду: ");
+                if (std::find(sensitive_keywords.begin(), sensitive_keywords.end(), word)
+                        != sensitive_keywords.end() || word.find("pass") != std::string::npos)
+                    add("SENSITIVE_DATA_EXPOSURE", "Проверить чувствительные данные: ");
+            }
+        };
+
+        struct alignas(64) BlockResult {
             std::vector<SecurityIssue> issues;
             std::exception_ptr error;
         };
-        const int workerCount = std::max(1, std::min(omp_get_max_threads(),
-            static_cast<int>(std::min<std::size_t>(source_lines.size(), std::numeric_limits<int>::max()))));
-        auto results = std::make_unique<WorkerResult[]>(workerCount);
+        const std::size_t lineCount = source_lines.size();
+        const auto blockCount = std::min(lineCount, static_cast<std::size_t>(omp_get_max_threads()));
+        const auto linesPerBlock = lineCount / blockCount;
+        const auto extra = lineCount % blockCount;
+        std::vector<BlockResult> results(blockCount);
+        std::exception_ptr firstError;
 
-        #pragma omp parallel num_threads(workerCount)
+        #pragma omp parallel num_threads(static_cast<int>(blockCount))
         {
-            std::vector<SecurityIssue> localIssues;
-            std::exception_ptr localError;
-            #pragma omp for schedule(static)
-            for (std::size_t line = 0; line < source_lines.size(); ++line) {
-                if (localError) continue;
+            #pragma omp for schedule(static) nowait
+            for (std::size_t block = 0; block < blockCount; ++block) {
+                const auto begin = block * linesPerBlock + std::min(block, extra);
+                const auto end = begin + linesPerBlock + (block < extra ? 1 : 0);
+                auto& result = results[block];
                 try {
-                    for (std::size_t i = borders[line]; i < borders[line + 1]; ++i) {
-                        const auto& word = tokens[i].content;
-                        const bool call = i + 1 < tokens.size() && tokens[i + 1].content == "(";
-                        auto add = [&](const std::string& type, const std::string& text) {
-                            localIssues.push_back({type, text + word,
-                                static_cast<int>(line + 1), source_lines[line], filename});
-                        };
-                        if (call && (word == "strcpy" || word == "strcat" || word == "gets"))
-                            add("BUFFER_OVERFLOW", "Небезопасная функция: ");
-                        if (call && (word == "printf" || word == "sprintf" || word == "scanf"))
-                            add("FORMAT_STRING", "Проверить форматную строку: ");
-                        if (call && (word == "system" || word == "popen"))
-                            add("COMMAND_INJECTION", "Проверить системную команду: ");
-                        if (std::find(sensitive_keywords.begin(), sensitive_keywords.end(), word)
-                                != sensitive_keywords.end() || word.find("pass") != std::string::npos)
-                            add("SENSITIVE_DATA_EXPOSURE", "Проверить чувствительные данные: ");
-                    }
+                    for (auto line = begin; line < end; ++line)
+                        scanLine(line, result.issues);
                 } catch (...) {
-                    localError = std::current_exception();
+                    result.error = std::current_exception();
                 }
             }
-            auto& result = results[omp_get_thread_num()];
-            result.issues = std::move(localIssues);
-            result.error = localError;
+
+            #pragma omp barrier
+            #pragma omp master
+            {
+                for (const auto& result : results) {
+                    if (result.error) {
+                        firstError = result.error;
+                        break;
+                    }
+                }
+            }
         }
-        // Все потоки вышли из parallel
-        for (int worker = 0; worker < workerCount; ++worker) {
-            if (results[worker].error) std::rethrow_exception(results[worker].error);
-        }
+        if (firstError) std::rethrow_exception(firstError);
         std::vector<SecurityIssue> found;
-        for (int worker = 0; worker < workerCount; ++worker) {
-            auto& part = results[worker].issues;
-            found.insert(found.end(), std::make_move_iterator(part.begin()),
-                         std::make_move_iterator(part.end()));
+        for (auto& result : results) {
+            found.insert(found.end(), std::make_move_iterator(result.issues.begin()),
+                         std::make_move_iterator(result.issues.end()));
         }
-        std::stable_sort(found.begin(), found.end(), [](const auto& a, const auto& b) {
-            return a.line_number < b.line_number;
-        });
         issues.insert(issues.end(), std::make_move_iterator(found.begin()),
                       std::make_move_iterator(found.end()));
     }
@@ -183,7 +191,7 @@ private:
             const auto& word = tokens[i].content;
             if (word == "{") {
                 ++depth;
-                // Простой matcher обычных определений функций
+                // Простой matcher обычных определений функций: ... (...) { ... }
                 if (functionDepth < 0 && i > 0 && tokens[i - 1].content == ")")
                     functionDepth = depth;
             } else if (word == "}") {
