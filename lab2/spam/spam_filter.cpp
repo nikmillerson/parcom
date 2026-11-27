@@ -6,8 +6,12 @@
 #include <algorithm>
 #include <cmath>
 #include <omp.h>
+#include <stdexcept>
+#include <cstddef>
 
-SpamFilter::SpamFilter(double smoothing) : alpha(smoothing) {}
+SpamFilter::SpamFilter(double smoothing) : alpha(smoothing) {
+    if (!(alpha > 0) || !std::isfinite(alpha)) throw std::invalid_argument("alpha должна быть положительной");
+}
 
 std::string SpamFilter::toLower(const std::string& str) {
     std::string result = str;
@@ -37,6 +41,11 @@ std::vector<std::string> SpamFilter::tokenize(const std::string& text) {
 }
 
 void SpamFilter::addMessage(const std::string& text, bool isSpam) {
+    std::unique_lock<std::shared_mutex> lock(modelMutex);
+    addMessageUnlocked(text, isSpam);
+}
+
+void SpamFilter::addMessageUnlocked(const std::string& text, bool isSpam) {
     auto tokens = tokenize(text);
     for (const auto& token : tokens) {
         if (isSpam) {
@@ -57,13 +66,14 @@ void SpamFilter::train(const std::string& spamFile, const std::string& hamFile) 
     std::ifstream spamStream(spamFile);
     std::ifstream hamStream(hamFile);
     std::string line;
+    if (!spamStream || !hamStream) throw std::runtime_error("Не удалось открыть обучающие файлы");
 
     while (std::getline(spamStream, line)) {
-        addMessage(line, true);
+        addMessageUnlocked(line, true);
     }
 
     while (std::getline(hamStream, line)) {
-        addMessage(line, false);
+        addMessageUnlocked(line, false);
     }
 }
 
@@ -112,8 +122,7 @@ void SpamFilter::trainFromCsv(const std::string& csvFile) {
     std::string line;
 
     if (!file.is_open()) {
-        std::cerr << "Ошибка: не удалось открыть файл " << csvFile << std::endl;
-        return;
+        throw std::runtime_error("Не удалось открыть файл: " + csvFile);
     }
 
     std::cout << "Загрузка обучающих писем из " << csvFile << "..." << std::endl;
@@ -143,9 +152,9 @@ void SpamFilter::trainFromCsv(const std::string& csvFile) {
 
         std::string lowerLabel = toLower(label);
         if (lowerLabel == "spam") {
-            addMessage(message, true);
+            addMessageUnlocked(message, true);
         } else if (lowerLabel == "ham") {
-            addMessage(message, false);
+            addMessageUnlocked(message, false);
         } else {
             skipped++;
         }
@@ -159,7 +168,7 @@ void SpamFilter::trainFromCsv(const std::string& csvFile) {
     }
 }
 
-double SpamFilter::evaluate(const std::string& csvFile) const {
+double SpamFilter::evaluate(const std::string& csvFile, Backend backend) const {
     std::ifstream file(csvFile);
     std::string line;
 
@@ -168,7 +177,8 @@ double SpamFilter::evaluate(const std::string& csvFile) const {
         return -1.0;
     }
 
-    std::vector<std::pair<std::string, bool>> messages;
+    std::vector<std::string> messages;
+    std::vector<unsigned char> labels;
     bool firstLine = true;
 
     while (std::getline(file, line)) {
@@ -190,33 +200,19 @@ double SpamFilter::evaluate(const std::string& csvFile) const {
             continue;
         }
 
-        messages.emplace_back(std::move(message), toLower(label) == "spam");
+        label = toLower(label);
+        if (label != "spam" && label != "ham") continue;
+        messages.push_back(std::move(message));
+        labels.push_back(label == "spam");
     }
 
-    int tp = 0, fp = 0, tn = 0, fn = 0;
-    std::exception_ptr error;
-    {
-        std::shared_lock<std::shared_mutex> lock(modelMutex);
-        #pragma omp parallel for schedule(dynamic, 32) reduction(+:tp, fp, tn, fn) if(messages.size() > 1)
-        for (std::size_t i = 0; i < messages.size(); ++i) {
-            try {
-                const bool isSpam = messages[i].second;
-                const bool predicted = classifyUnlocked(messages[i].first);
-                if (isSpam && predicted) ++tp;
-                else if (!isSpam && predicted) ++fp;
-                else if (!isSpam && !predicted) ++tn;
-                else ++fn;
-            } catch (...) {
-                #pragma omp critical(spam_evaluate_error)
-                {
-                    if (!error) error = std::current_exception();
-                }
-            }
-        }
+    const auto predictions = classifyBatch(messages, backend);
+    std::size_t tp = 0, fp = 0, tn = 0, fn = 0;
+    for (std::size_t i = 0; i < messages.size(); ++i) {
+        if (predictions[i]) (labels[i] ? tp : fp)++;
+        else (labels[i] ? fn : tn)++;
     }
-    if (error) std::rethrow_exception(error);
-
-    int total = tp + fp + tn + fn;
+    std::size_t total = tp + fp + tn + fn;
     if (total == 0) {
         std::cout << "Контрольная выборка пуста" << std::endl;
         return -1.0;
@@ -247,9 +243,11 @@ bool SpamFilter::classify(const std::string& email) const {
 }
 
 bool SpamFilter::classifyUnlocked(const std::string& email) const {
+    if (!totalSpam && !totalHam) throw std::logic_error("Сначала нужно обучить модель");
+    if (!totalSpam || !totalHam) return totalSpam != 0;
     auto tokens = tokenize(email);
-    double spamLogProb = std::log(static_cast<double>(totalSpam) / (totalSpam + totalHam));
-    double hamLogProb = std::log(static_cast<double>(totalHam) / (totalSpam + totalHam));
+    double spamLogProb = std::log(static_cast<double>(totalSpam) / (static_cast<double>(totalSpam) + totalHam));
+    double hamLogProb = std::log(static_cast<double>(totalHam) / (static_cast<double>(totalSpam) + totalHam));
     int vocabSize = vocabulary.size();
 
     for (std::size_t i = 0; i < tokens.size(); ++i) {
@@ -269,9 +267,106 @@ bool SpamFilter::classifyUnlocked(const std::string& email) const {
     return spamLogProb > hamLogProb;
 }
 
+std::vector<unsigned char> SpamFilter::predictCpuUnlocked(const std::vector<std::string>& emails) const {
+    std::vector<unsigned char> predictions(emails.size());
+    std::exception_ptr error;
+    #pragma omp parallel for schedule(dynamic,32) if(emails.size() > 1)
+    for (std::size_t i = 0; i < emails.size(); ++i) {
+        try {
+            predictions[i] = classifyUnlocked(emails[i]);
+        } catch (...) {
+            #pragma omp critical(spam_predict_error)
+            {
+                if (!error) error = std::current_exception();
+            }
+        }
+    }
+    if (error) std::rethrow_exception(error);
+    return predictions;
+}
+
+std::vector<unsigned char> SpamFilter::classifyBatch(const std::vector<std::string>& emails,
+                                                      Backend backend) const {
+    if (emails.empty()) return {};
+    if (backend == Backend::CPU) {
+        std::shared_lock<std::shared_mutex> lock(modelMutex);
+        return predictCpuUnlocked(emails);
+    }
+    const bool useDevice = backend != Backend::VerifyHost;
+    if (useDevice && omp_get_num_devices() == 0)
+        throw std::runtime_error("OpenMP не видит ускоритель. Для CPU выбери --cpu.");
+
+    struct Weight { double spam, ham; };
+    std::vector<Weight> weights;
+    std::vector<std::size_t> ids, offsets{0};
+    std::vector<unsigned char> reference;
+    double spamPrior, hamPrior;
+    {
+        std::shared_lock<std::shared_mutex> lock(modelMutex);
+        if (!totalSpam && !totalHam) throw std::logic_error("Сначала нужно обучить модель");
+        const double total = static_cast<double>(totalSpam) + totalHam;
+        spamPrior = std::log(totalSpam / total);
+        hamPrior = std::log(totalHam / total);
+        const double spamDen = totalSpam + alpha * vocabulary.size();
+        const double hamDen = totalHam + alpha * vocabulary.size();
+        auto weight = [&](WordStats w) -> Weight {
+            return {totalSpam ? std::log((w.spamCount + alpha) / spamDen) : 0.0,
+                    totalHam ? std::log((w.hamCount + alpha) / hamDen) : 0.0};
+        };
+        std::unordered_map<std::string, std::size_t> index;
+        index.reserve(vocabulary.size());
+        weights.reserve(vocabulary.size()+1);
+        weights.push_back(weight({}));
+        for (const auto& entry : vocabulary) {
+            index.emplace(entry.first, weights.size());
+            weights.push_back(weight(entry.second));
+        }
+        for (const auto& email : emails) {
+            for (const auto& word : tokenize(email)) {
+                const auto it = index.find(word);
+                ids.push_back(it == index.end() ? 0 : it->second);
+            }
+            offsets.push_back(ids.size());
+        }
+        if (backend != Backend::GPU) reference = predictCpuUnlocked(emails);
+    }
+
+    if (ids.empty()) ids.push_back(0);
+    const std::size_t n = emails.size(), idCount = ids.size(), weightCount = weights.size();
+    std::vector<unsigned char> predictions(n);
+    const auto* words = ids.data();
+    const auto* begin = offsets.data();
+    const auto* table = weights.data();
+    auto* out = predictions.data();
+    int onHost = 1;
+    #pragma omp target teams distribute parallel for \
+        map(to:words[0:idCount],begin[0:n+1],table[0:weightCount]) map(from:out[0:n],onHost) \
+        firstprivate(spamPrior,hamPrior) shared(onHost) if(target:useDevice)
+    for (std::size_t i = 0; i < n; ++i) {
+        if (i == 0) onHost = omp_is_initial_device();
+        double spam = spamPrior, ham = hamPrior;
+        for (std::size_t pos = begin[i]; pos < begin[i+1]; ++pos) {
+            const auto w = table[words[pos]];
+            spam += w.spam;
+            ham += w.ham;
+        }
+        out[i] = spam > ham;
+    }
+    if (useDevice && onHost) throw std::runtime_error("OpenMP выполнил классификацию на CPU вместо GPU");
+    std::cout << (onHost ? "Device=CPU(target-test)" : "Device=GPU") << " Messages=" << n << '\n';
+    if (backend != Backend::GPU) {
+        std::size_t differences = 0;
+        for (std::size_t i = 0; i < n; ++i) differences += predictions[i] != reference[i];
+        std::cout << (onHost ? "HostTarget_CPU_mismatches=" : "GPU_CPU_mismatches=") << differences << '\n';
+        if (differences) throw std::runtime_error("Результаты классификации расходятся");
+    }
+    return predictions;
+}
+
 void SpamFilter::saveModel(const std::string& filename) const {
     std::shared_lock<std::shared_mutex> lock(modelMutex);
     std::ofstream file(filename);
+    if (!file) throw std::runtime_error("Не удалось создать модель: " + filename);
     file << totalSpam << " " << totalHam << " " << alpha << std::endl;
     for (const auto& [word, stats] : vocabulary) {
         file << word << " " << stats.spamCount << " " << stats.hamCount << std::endl;
@@ -281,11 +376,20 @@ void SpamFilter::saveModel(const std::string& filename) const {
 void SpamFilter::loadModel(const std::string& filename) {
     std::unique_lock<std::shared_mutex> lock(modelMutex);
     std::ifstream file(filename);
-    file >> totalSpam >> totalHam >> alpha;
-
+    int spam, ham;
+    double smoothing;
+    if (!(file >> spam >> ham >> smoothing) || spam < 0 || ham < 0 ||
+        !(smoothing > 0) || !std::isfinite(smoothing))
+        throw std::runtime_error("Не удалось загрузить модель: " + filename);
+    decltype(vocabulary) words;
     std::string word;
-    int spamCount, hamCount;
-    while (file >> word >> spamCount >> hamCount) {
-        vocabulary[word] = {spamCount, hamCount};
+    while (file >> word) {
+        WordStats stats;
+        if (!(file >> stats.spamCount >> stats.hamCount) || stats.spamCount < 0 || stats.hamCount < 0)
+            throw std::runtime_error("Повреждена запись модели: " + word);
+        words.emplace(word, stats);
     }
+    if (!file.eof()) throw std::runtime_error("Ошибка чтения модели");
+    vocabulary.swap(words);
+    totalSpam = spam; totalHam = ham; alpha = smoothing;
 }

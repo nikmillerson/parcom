@@ -1,11 +1,30 @@
-cmake_minimum_required(VERSION 3.10.0)
-project(spam_filter VERSION 0.1.0 LANGUAGES C CXX)
-
-set(CMAKE_CXX_STANDARD 17)
-set(CMAKE_CXX_STANDARD_REQUIRED ON)
+cmake_minimum_required(VERSION 3.16)
+project(spam_filter LANGUAGES CXX)
+find_package(OpenMP REQUIRED COMPONENTS CXX)
 
 add_executable(spam_filter spam_filter.cpp main.cpp)
+target_compile_features(spam_filter PRIVATE cxx_std_17)
+target_link_libraries(spam_filter PRIVATE OpenMP::OpenMP_CXX)
+if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
+    # Одного -lgomp недостаточно: при линковке GCC добавляет таблицу функций устройства.
+    target_link_options(spam_filter PRIVATE -fopenmp)
+endif()
 
-find_package(OpenMP REQUIRED)
-
-target_link_libraries(${PROJECT_NAME} OpenMP::OpenMP_CXX)
+# По умолчанию подходят системные настройки OpenMP. Для GNU можно явно
+# выбрать код какого ускорителя добавить в программу.
+set(SPAM_OFFLOAD "default" CACHE STRING "default, nvidia или amd")
+set_property(CACHE SPAM_OFFLOAD PROPERTY STRINGS default nvidia amd)
+if(NOT SPAM_OFFLOAD STREQUAL "default")
+    if(NOT CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
+        message(FATAL_ERROR "SPAM_OFFLOAD=nvidia/amd рассчитан на GCC и его offload-компилятор")
+    endif()
+    if(SPAM_OFFLOAD STREQUAL "nvidia")
+        set(device_flag "-foffload=nvptx-none")
+    elseif(SPAM_OFFLOAD STREQUAL "amd")
+        set(device_flag "-foffload=amdgcn-amdhsa")
+    else()
+        message(FATAL_ERROR "Допустимые значения SPAM_OFFLOAD: default, nvidia, amd")
+    endif()
+    target_compile_options(spam_filter PRIVATE ${device_flag})
+    target_link_options(spam_filter PRIVATE ${device_flag})
+endif()

@@ -1,0 +1,31 @@
+name, driver_version
+Tesla T4, 580.82.07
+Компилятор: /usr/bin/g++-13 -std=c++17 -O2 -fopenmp -foffload=nvptx-none -foffload-options=nvptx-none=-march=sm_75 -fno-stack-protector -foffload-options=nvptx-none=-fcf-protection=none
+Загрузка обучающих писем из spam_generated.csv...
+Загружено писем: спам 3946, обычных 6054, слов в словаре 302
+Device=GPU Messages=2000
+GPU_CPU_mismatches=0
+
+=== ОЦЕНКА НА КОНТРОЛЬНОЙ ВЫБОРКЕ ===
+Сообщений: 2000
+Верно определён спам (TP):     1000
+Спам пропущен (FN):            0
+Ложные срабатывания (FP):      0
+Верно определено обычное (TN): 1000
+Accuracy:  100%
+Precision: 100%
+Recall:    100%
+
+--- Контрольная выборка после загрузки модели из файла ---
+Device=GPU Messages=2000
+GPU_CPU_mismatches=0
+
+=== ОЦЕНКА НА КОНТРОЛЬНОЙ ВЫБОРКЕ ===
+Сообщений: 2000
+Верно определён спам (TP):     1000
+Спам пропущен (FN):            0
+Ложные срабатывания (FP):      0
+Верно определено обычное (TN): 1000
+Accuracy:  100%
+Precision: 100%
+Recall:    100%
