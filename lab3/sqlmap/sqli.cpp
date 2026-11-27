@@ -17,7 +17,6 @@
 #include <thread>
 #include <vector>
 
-// Rank 0 хранит очередь, один worker выполняет одну проверку sqlmap за раз
 enum Tag { READY = 1, TASK, RESULT, STOP };
 enum State { PENDING, RUNNING, DONE, FAILED };
 enum Finding { UNKNOWN, NOT_FOUND, FOUND, DRY_RUN };
@@ -27,18 +26,64 @@ struct Config { int level = 1, risk = 1, timeout = 300; bool dryRun = false; std
 struct MpiFailure { int code; };
 void check(int code) { if (code != MPI_SUCCESS) throw MpiFailure{code}; }
 
+constexpr int maxMessage = 4 * 1024 * 1024;
+constexpr std::size_t maxOutput = 1024 * 1024;
+using Clock = std::chrono::steady_clock;
+
+struct Limit {
+    Clock::time_point until;
+    int worker;
+    int task; // -1: ждём READY, иначе это номер выданного задания.
+};
+
+
+void checkLimit(const Limit& limit, MPI_Comm comm) {
+    if (Clock::now() < limit.until) return;
+    std::cerr << "Таймаут " << (limit.task < 0 ? "READY" : "RESULT")
+              << " от worker " << limit.worker;
+    if (limit.task >= 0) std::cerr << ", задание " << limit.task;
+    std::cerr << std::endl;
+    MPI_Abort(comm, 3);
+    std::_Exit(3);
+}
+
 void sendText(const std::string& text, int dest, int tag, MPI_Comm comm) {
+    if (text.size() > static_cast<std::size_t>(maxMessage))
+        throw std::length_error("MPI-сообщение больше 4 МиБ: отправка отменена");
     check(MPI_Send(text.data(), static_cast<int>(text.size()), MPI_CHAR, dest, tag, comm));
 }
-std::string receiveText(int source, int tag, MPI_Comm comm, MPI_Status& status) {
-    check(MPI_Probe(source, tag, comm, &status));
+std::string receiveProbed(MPI_Comm comm, const MPI_Status& status, const Limit* limit) {
     int count;
     check(MPI_Get_count(&status, MPI_CHAR, &count));
-    if (count < 0 || count > 4*1024*1024) throw std::runtime_error("Некорректный размер MPI-сообщения");
-    std::string text(count, '\0');
-    check(MPI_Recv(text.data(), count, MPI_CHAR, status.MPI_SOURCE, status.MPI_TAG, comm, MPI_STATUS_IGNORE));
-    return text;
+    if (count < 0 || count > maxMessage) throw std::runtime_error("Некорректный размер MPI-сообщения");
+    std::string text(static_cast<std::size_t>(count), '\0');
+    if (!limit) {
+        check(MPI_Recv(text.data(), count, MPI_CHAR, status.MPI_SOURCE, status.MPI_TAG, comm, MPI_STATUS_IGNORE));
+        return text;
+    }
+    MPI_Request req = MPI_REQUEST_NULL;
+    check(MPI_Irecv(text.data(), count, MPI_CHAR, status.MPI_SOURCE, status.MPI_TAG, comm, &req));
+    for (;;) {
+        checkLimit(*limit, comm);
+        int done = 0;
+        const int rc = MPI_Test(&req, &done, MPI_STATUS_IGNORE);
+        if (rc != MPI_SUCCESS && req != MPI_REQUEST_NULL) {
+            // Нельзя уничтожить text, если MPI ещё может записать в этот буфер.
+            std::cerr << "Ошибка MPI при незавершённом приёме; запуск остановлен" << std::endl;
+            MPI_Abort(comm, 1);
+            std::_Exit(1);
+        }
+        check(rc);
+        if (done) return text;
+        std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    }
 }
+
+std::string receiveText(int source, int tag, MPI_Comm comm, MPI_Status& status) {
+    check(MPI_Probe(source, tag, comm, &status));
+    return receiveProbed(comm, status, nullptr);
+}
+
 std::string shellQuote(const std::string& value) {
     if (value.find('\0') != std::string::npos) throw std::runtime_error("Нулевой байт в аргументе");
     std::string result = "'";
@@ -46,8 +91,8 @@ std::string shellQuote(const std::string& value) {
     return result + "'";
 }
 Config readConfig(int argc, char** argv) {
-    if (argc < 3 || argc > 6)
-        throw std::runtime_error("Запуск: mpi_sqli targets.xml quick|deep|aggressive [секунды] [cookies.txt|-] [--dry-run]");
+    if (argc != 6 || std::string(argv[5]) != "--dry-run")
+        throw std::runtime_error("Запуск: mpi_sqli targets.xml quick|deep|aggressive секунды cookies.txt|- --dry-run");
     Config config;
     std::string profile = argv[2];
     if (profile == "deep") { config.level = 3; config.risk = 2; }
@@ -75,63 +120,8 @@ Config readConfig(int argc, char** argv) {
     return config;
 }
 
-class SQLMapRunner {
-public:
-    ScanResult scan(const TargetInfo& target, const Config& config) const {
-        if (config.dryRun) return {true, DRY_RUN, 0, "DRY_RUN: sqlmap не запускался\n"};
-        auto start = std::chrono::steady_clock::now();
-        // Каждая попытка имеет отдельный каталог, чтобы процессы не делили session.sqlite
-        char directory[] = "/tmp/mpi-sqlmap-XXXXXX";
-        if (!mkdtemp(directory)) throw std::runtime_error("Не удалось создать каталог sqlmap");
-        struct Cleanup {
-            const char* path;
-            ~Cleanup() { std::error_code ec; std::filesystem::remove_all(path, ec); }
-        } cleanup{directory};
-        std::string command = "timeout --signal=TERM --kill-after=2s " + std::to_string(config.timeout) +
-            "s sqlmap -u " + shellQuote(target.url) + " --batch --disable-coloring --threads=1"
-            " --timeout=10 --retries=1 --level=" + std::to_string(config.level) +
-            " --risk=" + std::to_string(config.risk) + " --output-dir=" + shellQuote(directory);
-        if (!target.data.empty()) command += " --data=" + shellQuote(target.data);
-        if (!config.cookie.empty()) command += " --cookie=" + shellQuote(config.cookie);
-        command += " 2>&1";
-        FILE* pipe = popen(command.c_str(), "r");
-        if (!pipe) throw std::runtime_error("Не удалось запустить sqlmap");
-        ScanResult result;
-        char buffer[4096];
-        bool truncated = false;
-        try {
-            while (fgets(buffer, sizeof(buffer), pipe)) {
-                if (result.output.size() < 1024*1024) result.output += buffer;
-                else truncated = true; // Дочитываем канал, не блокируя sqlmap на записи
-            }
-        } catch (...) { pclose(pipe); throw; }
-        bool readError = ferror(pipe);
-        int status = pclose(pipe);
-        result.seconds = std::chrono::duration<double>(std::chrono::steady_clock::now()-start).count();
-        bool positive = result.output.find("sqlmap identified the following injection point") != std::string::npos;
-        bool negative = result.output.find("all tested parameters do not appear to be injectable") != std::string::npos;
-        bool toolError = false;
-        std::istringstream lines(result.output);
-        std::string line;
-        while (std::getline(lines, line)) {
-            bool error = line.find("[CRITICAL]") != std::string::npos || line.find("[ERROR]") != std::string::npos;
-            if (error && line.find("all tested parameters do not appear to be injectable") == std::string::npos)
-                toolError = true;
-        }
-        result.finding = positive ? FOUND : UNKNOWN;
-        int exitCode = status != -1 && WIFEXITED(status) ? WEXITSTATUS(status) : -1;
-        bool normalExit = exitCode == 0 || (exitCode == 1 && negative && !positive);
-        result.success = normalExit && !readError && !truncated && !toolError && (positive || negative);
-        if (result.success && !positive) result.finding = NOT_FOUND;
-        if (truncated) result.output += "\n[Вывод превышает 1 MiB; проверка неполная]\n";
-        if (!result.success) result.output += "\n[ERROR: таймаут, ошибка или нет однозначного результата sqlmap]\n";
-        return result;
-    }
-};
-
 void workerProcess(MPI_Comm comm) {
     sendText("", 0, READY, comm);
-    SQLMapRunner runner;
     for (;;) {
         MPI_Status status;
         std::string message = receiveText(0, MPI_ANY_TAG, comm, status);
@@ -143,9 +133,7 @@ void workerProcess(MPI_Comm comm) {
         if (!(in >> id >> config.level >> config.risk >> config.timeout >> config.dryRun
               >> std::quoted(target.url) >> std::quoted(target.data) >> std::quoted(config.cookie)))
             throw std::runtime_error("Некорректное задание");
-        ScanResult result;
-        try { result = runner.scan(target, config); }
-        catch (const std::exception& e) { result.output = std::string("Ошибка worker: ") + e.what(); }
+        const ScanResult result{true, DRY_RUN, 0, "DRY_RUN: sqlmap не запускался\n"};
         std::ostringstream out;
         out << id << ' ' << result.success << ' ' << result.finding << ' ' << result.seconds << '\n' << result.output;
         sendText(out.str(), 0, RESULT, comm);
@@ -157,10 +145,21 @@ void masterProcess(MPI_Comm comm, std::vector<Task>& tasks, const Config& config
     check(MPI_Comm_size(comm, &size));
     std::vector<int> busy(size, -1), completed(size, 0);
     std::vector<double> assigned(size, 0), workTime(size, 0);
+    const auto readyUntil = Clock::now() + std::chrono::seconds(config.timeout);
     for (int w = 1; w < size; ++w) {
+        const Limit limit{readyUntil, w, -1};
         MPI_Status status;
-        receiveText(w, READY, comm, status);
+        for (;;) {
+            checkLimit(limit, comm);
+            int available = 0;
+            check(MPI_Iprobe(w, READY, comm, &available, &status));
+            if (available) break;
+            std::this_thread::sleep_for(std::chrono::milliseconds(50));
+        }
+        receiveProbed(comm, status, &limit);
     }
+    std::vector<Clock::time_point> due(size, Clock::time_point::max());
+    int idleMs = 50;
     double lastStats = -1;
     for (;;) {
         for (int w = 1; w < size; ++w) {
@@ -172,6 +171,8 @@ void masterProcess(MPI_Comm comm, std::vector<Task>& tasks, const Config& config
             std::ostringstream out;
             out << id << ' ' << config.level << ' ' << config.risk << ' ' << config.timeout << ' ' << config.dryRun
                 << ' ' << std::quoted(it->target.url) << ' ' << std::quoted(it->target.data) << ' ' << std::quoted(config.cookie);
+
+            due[w] = Clock::now() + std::chrono::seconds(config.timeout + 5);
             sendText(out.str(), w, TASK, comm);
             std::cout << "TASK " << id << " -> worker " << w << " attempt=" << it->attempts << std::endl;
         }
@@ -194,11 +195,20 @@ void masterProcess(MPI_Comm comm, std::vector<Task>& tasks, const Config& config
             lastStats = now;
         }
         if (finished == static_cast<int>(tasks.size())) break;
+        const int wDue = static_cast<int>(std::min_element(due.begin()+1, due.end()) - due.begin());
+        const Limit limit{due[wDue], wDue, busy[wDue]};
+        checkLimit(limit, comm);
         int available;
         MPI_Status status;
         check(MPI_Iprobe(MPI_ANY_SOURCE, RESULT, comm, &available, &status));
-        if (!available) { std::this_thread::sleep_for(std::chrono::milliseconds(50)); continue; }
-        std::string message = receiveText(status.MPI_SOURCE, RESULT, comm, status);
+        if (!available) {
+
+            std::this_thread::sleep_until(std::min(limit.until, Clock::now() + std::chrono::milliseconds(idleMs)));
+            idleMs = std::min(250, idleMs * 2);
+            continue;
+        }
+        idleMs = 50;
+        std::string message = receiveProbed(comm, status, &limit);
         int id;
         ScanResult result;
         std::istringstream in(message);
@@ -215,6 +225,7 @@ void masterProcess(MPI_Comm comm, std::vector<Task>& tasks, const Config& config
         task.result = std::move(result);
         task.state = task.result.success ? DONE : (task.attempts < 3 ? PENDING : FAILED);
         int w = status.MPI_SOURCE;
+        due[w] = Clock::time_point::max();
         workTime[w] += MPI_Wtime()-assigned[w]; ++completed[w]; busy[w] = -1;
         std::cout << (task.result.success ? "OK " : "ERROR ") << id
                   << (task.state == PENDING ? " retry queued" : "") << std::endl;
@@ -292,10 +303,23 @@ int main(int argc, char** argv) {
                 MPI_Comm_free(&comm); comm = repaired;
                 check(MPI_Comm_rank(comm, &rank)); check(MPI_Comm_size(comm, &size));
                 if (size < 2) throw std::runtime_error("Не осталось рабочих процессов");
+                // Не выдаём новые проверки после сбоя связи. Уже подтверждённые
+                // результаты сохраняются. Счётчик отражает реальные выдачи.
                 if (rank == 0) {
-                    for (auto& task : tasks) if (task.state == RUNNING) { task.state = PENDING; --task.attempts; }
-                    std::cout << "RECOVERY: processes=" << size << "; unfinished tasks requeued" << std::endl;
+                    for (auto& task : tasks) {
+                        if (task.state == RUNNING) {
+                            task.state = FAILED;
+                            task.result.success = false;
+                            task.result.output += "\n[Не получено подтверждение; повтор отменён]\n";
+                        } else if (task.state == PENDING) {
+                            task.state = FAILED;
+                            task.result.success = false;
+                            task.result.output += "\n[Оставшаяся проверка отменена после сбоя MPI]\n";
+                        }
+                    }
+                    std::cerr << "Сбой MPI: выдача остановлена, неподтверждённые задания не повторяются" << std::endl;
                 }
+                break; // Дальше — только отчёт и завершение на новом коммуникаторе.
 #else
                 (void)failure;
                 throw std::runtime_error("Сбой MPI: для восстановления нужна сборка USE_ULFM и запуск --with-ft ulfm");
