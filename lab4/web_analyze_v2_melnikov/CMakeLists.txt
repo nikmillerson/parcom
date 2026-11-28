@@ -1,0 +1,7 @@
+cmake_minimum_required(VERSION 3.18)
+project(web_analyzer LANGUAGES CXX CUDA)
+if(NOT DEFINED CMAKE_CUDA_ARCHITECTURES)
+    set(CMAKE_CUDA_ARCHITECTURES 75)
+endif()
+add_executable(web_analyzer main.cu)
+set_target_properties(web_analyzer PROPERTIES CUDA_STANDARD 17 CUDA_STANDARD_REQUIRED ON)

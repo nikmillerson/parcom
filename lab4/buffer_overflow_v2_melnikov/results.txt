@@ -1,0 +1,515 @@
+GPU: Tesla T4
+Формат входа: packed16
+Медианы трёх запусков для каждого размера
+Набор               Строк    CPU, мс   На GPU, мс   Ядро, мс   С GPU, мс  Подбор, мс   GPU всего, мс   С передачами       Ядро  Порог 100×
+исходный            10000      0.407        0.067      0.009       0.008       0.509           0.598          0.68×     42.30×  FAIL
+исходный           100000      5.804        0.585      0.040       0.041       2.957           3.635          1.59×    144.52×  PASS (kernel)
+исходный           500000     29.562        2.854      0.181       0.160       3.832           7.040          4.22×    167.03×  PASS (kernel)
+исходный          1000000     40.209        5.657      0.375       0.311       4.356          10.698          3.85×    111.77×  PASS (kernel)
+длинные 4096       131072    219.485       33.080      1.682       0.107      15.933          50.995          4.31×    130.77×  PASS (kernel)
+
+PASS (kernel) означает 100× для ядра. PASS означает 100× с передачами и подбором конфигурации. CPU и GPU анализируют одинаковые байты. Подготовка входа общая для обоих замеров. Длинные строки показаны отдельным опытом.
+
+исходный, N=10000, запуск 1
+GPU: Tesla T4
+Input_layout=packed16
+SlotBytes=256 PayloadLimit=16..128 OverflowProbability=0.30 Seed=42
+Length  Limit  Excess  Status
+    10     58       0  OK
+    59     98       0  OK
+    38     33       5  OVERFLOW
+     7     22       0  OK
+    54     83       0  OK
+    13     18       0  OK
+   111    110       1  OVERFLOW
+    67     36      31  OVERFLOW
+    91     64      27  OVERFLOW
+    88     85       3  OVERFLOW
+Rows=10000 Capacity=256 BatchSize=10000 Batches=1
+Fits=7035 PotentialOverflow=2965
+FirstFlaggedRows: 3 7 8 10 11 15 16 19 25 29
+Packed_input_bytes=625664
+CPU_ms=0.407402
+Analysis_H2D_bytes=685668
+Analysis_D2H_bytes=40000
+Lanes_per_row=4
+Tune_H2D_bytes=685668
+GPU_tune_ms=0.508685
+GPU_pipeline_ms=0.089645
+H2D_ms=0.066208
+GPU_kernel_ms=0.008160
+D2H_ms=0.008064
+GPU_full_ms=0.598330
+Speedup_full=0.680899
+Speedup_kernel=49.926717
+Target_100x=FAIL
+GPU_CPU_mismatches=0
+Generator_mismatches=0
+
+исходный, N=10000, запуск 2
+GPU: Tesla T4
+Input_layout=packed16
+SlotBytes=256 PayloadLimit=16..128 OverflowProbability=0.30 Seed=42
+Length  Limit  Excess  Status
+    10     58       0  OK
+    59     98       0  OK
+    38     33       5  OVERFLOW
+     7     22       0  OK
+    54     83       0  OK
+    13     18       0  OK
+   111    110       1  OVERFLOW
+    67     36      31  OVERFLOW
+    91     64      27  OVERFLOW
+    88     85       3  OVERFLOW
+Rows=10000 Capacity=256 BatchSize=10000 Batches=1
+Fits=7035 PotentialOverflow=2965
+FirstFlaggedRows: 3 7 8 10 11 15 16 19 25 29
+Packed_input_bytes=625664
+CPU_ms=0.499428
+Analysis_H2D_bytes=685668
+Analysis_D2H_bytes=40000
+Lanes_per_row=4
+Tune_H2D_bytes=685668
+GPU_tune_ms=0.575199
+GPU_pipeline_ms=0.108399
+H2D_ms=0.079456
+GPU_kernel_ms=0.012704
+D2H_ms=0.008096
+GPU_full_ms=0.683598
+Speedup_full=0.730587
+Speedup_kernel=39.312658
+Target_100x=FAIL
+GPU_CPU_mismatches=0
+Generator_mismatches=0
+
+исходный, N=10000, запуск 3
+GPU: Tesla T4
+Input_layout=packed16
+SlotBytes=256 PayloadLimit=16..128 OverflowProbability=0.30 Seed=42
+Length  Limit  Excess  Status
+    10     58       0  OK
+    59     98       0  OK
+    38     33       5  OVERFLOW
+     7     22       0  OK
+    54     83       0  OK
+    13     18       0  OK
+   111    110       1  OVERFLOW
+    67     36      31  OVERFLOW
+    91     64      27  OVERFLOW
+    88     85       3  OVERFLOW
+Rows=10000 Capacity=256 BatchSize=10000 Batches=1
+Fits=7035 PotentialOverflow=2965
+FirstFlaggedRows: 3 7 8 10 11 15 16 19 25 29
+Packed_input_bytes=625664
+CPU_ms=0.373550
+Analysis_H2D_bytes=685668
+Analysis_D2H_bytes=40000
+Lanes_per_row=4
+Tune_H2D_bytes=685668
+GPU_tune_ms=0.507238
+GPU_pipeline_ms=0.090848
+H2D_ms=0.066784
+GPU_kernel_ms=0.008832
+D2H_ms=0.008256
+GPU_full_ms=0.598086
+Speedup_full=0.624576
+Speedup_kernel=42.295062
+Target_100x=FAIL
+GPU_CPU_mismatches=0
+Generator_mismatches=0
+
+исходный, N=100000, запуск 1
+GPU: Tesla T4
+Input_layout=packed16
+SlotBytes=256 PayloadLimit=16..128 OverflowProbability=0.30 Seed=42
+Length  Limit  Excess  Status
+    10     58       0  OK
+    59     98       0  OK
+    38     33       5  OVERFLOW
+     7     22       0  OK
+    54     83       0  OK
+    13     18       0  OK
+   111    110       1  OVERFLOW
+    67     36      31  OVERFLOW
+    91     64      27  OVERFLOW
+    88     85       3  OVERFLOW
+Rows=100000 Capacity=256 BatchSize=100000 Batches=1
+Fits=70088 PotentialOverflow=29912
+FirstFlaggedRows: 3 7 8 10 11 15 16 19 25 29
+Packed_input_bytes=6326192
+CPU_ms=5.860529
+Analysis_H2D_bytes=6926196
+Analysis_D2H_bytes=400000
+Lanes_per_row=4
+Tune_H2D_bytes=6926196
+GPU_tune_ms=2.956531
+GPU_pipeline_ms=0.678530
+H2D_ms=0.585344
+GPU_kernel_ms=0.039104
+D2H_ms=0.040960
+GPU_full_ms=3.635061
+Speedup_full=1.612223
+Speedup_kernel=149.870321
+Target_100x=PASS (kernel)
+GPU_CPU_mismatches=0
+Generator_mismatches=0
+
+исходный, N=100000, запуск 2
+GPU: Tesla T4
+Input_layout=packed16
+SlotBytes=256 PayloadLimit=16..128 OverflowProbability=0.30 Seed=42
+Length  Limit  Excess  Status
+    10     58       0  OK
+    59     98       0  OK
+    38     33       5  OVERFLOW
+     7     22       0  OK
+    54     83       0  OK
+    13     18       0  OK
+   111    110       1  OVERFLOW
+    67     36      31  OVERFLOW
+    91     64      27  OVERFLOW
+    88     85       3  OVERFLOW
+Rows=100000 Capacity=256 BatchSize=100000 Batches=1
+Fits=70088 PotentialOverflow=29912
+FirstFlaggedRows: 3 7 8 10 11 15 16 19 25 29
+Packed_input_bytes=6326192
+CPU_ms=5.750164
+Analysis_H2D_bytes=6926196
+Analysis_D2H_bytes=400000
+Lanes_per_row=4
+Tune_H2D_bytes=6926196
+GPU_tune_ms=2.948779
+GPU_pipeline_ms=0.674953
+H2D_ms=0.585344
+GPU_kernel_ms=0.041280
+D2H_ms=0.040928
+GPU_full_ms=3.623732
+Speedup_full=1.586807
+Speedup_kernel=139.296604
+Target_100x=PASS (kernel)
+GPU_CPU_mismatches=0
+Generator_mismatches=0
+
+исходный, N=100000, запуск 3
+GPU: Tesla T4
+Input_layout=packed16
+SlotBytes=256 PayloadLimit=16..128 OverflowProbability=0.30 Seed=42
+Length  Limit  Excess  Status
+    10     58       0  OK
+    59     98       0  OK
+    38     33       5  OVERFLOW
+     7     22       0  OK
+    54     83       0  OK
+    13     18       0  OK
+   111    110       1  OVERFLOW
+    67     36      31  OVERFLOW
+    91     64      27  OVERFLOW
+    88     85       3  OVERFLOW
+Rows=100000 Capacity=256 BatchSize=100000 Batches=1
+Fits=70088 PotentialOverflow=29912
+FirstFlaggedRows: 3 7 8 10 11 15 16 19 25 29
+Packed_input_bytes=6326192
+CPU_ms=5.803775
+Analysis_H2D_bytes=6926196
+Analysis_D2H_bytes=400000
+Lanes_per_row=4
+Tune_H2D_bytes=6926196
+GPU_tune_ms=2.967868
+GPU_pipeline_ms=0.675580
+H2D_ms=0.584640
+GPU_kernel_ms=0.040160
+D2H_ms=0.042048
+GPU_full_ms=3.643448
+Speedup_full=1.592935
+Speedup_kernel=144.516309
+Target_100x=PASS (kernel)
+GPU_CPU_mismatches=0
+Generator_mismatches=0
+
+исходный, N=500000, запуск 1
+GPU: Tesla T4
+Input_layout=packed16
+SlotBytes=256 PayloadLimit=16..128 OverflowProbability=0.30 Seed=42
+Length  Limit  Excess  Status
+    10     58       0  OK
+    59     98       0  OK
+    38     33       5  OVERFLOW
+     7     22       0  OK
+    54     83       0  OK
+    13     18       0  OK
+   111    110       1  OVERFLOW
+    67     36      31  OVERFLOW
+    91     64      27  OVERFLOW
+    88     85       3  OVERFLOW
+Rows=500000 Capacity=256 BatchSize=500000 Batches=1
+Fits=350324 PotentialOverflow=149676
+FirstFlaggedRows: 3 7 8 10 11 15 16 19 25 29
+Packed_input_bytes=31617984
+CPU_ms=29.562418
+Analysis_H2D_bytes=34617988
+Analysis_D2H_bytes=2000000
+Lanes_per_row=4
+Tune_H2D_bytes=9073620
+GPU_tune_ms=3.795100
+GPU_pipeline_ms=3.193795
+H2D_ms=2.847712
+GPU_kernel_ms=0.176992
+D2H_ms=0.159552
+GPU_full_ms=6.988895
+Speedup_full=4.229913
+Speedup_kernel=167.026861
+Target_100x=PASS (kernel)
+GPU_CPU_mismatches=0
+Generator_mismatches=0
+
+исходный, N=500000, запуск 2
+GPU: Tesla T4
+Input_layout=packed16
+SlotBytes=256 PayloadLimit=16..128 OverflowProbability=0.30 Seed=42
+Length  Limit  Excess  Status
+    10     58       0  OK
+    59     98       0  OK
+    38     33       5  OVERFLOW
+     7     22       0  OK
+    54     83       0  OK
+    13     18       0  OK
+   111    110       1  OVERFLOW
+    67     36      31  OVERFLOW
+    91     64      27  OVERFLOW
+    88     85       3  OVERFLOW
+Rows=500000 Capacity=256 BatchSize=500000 Batches=1
+Fits=350324 PotentialOverflow=149676
+FirstFlaggedRows: 3 7 8 10 11 15 16 19 25 29
+Packed_input_bytes=31617984
+CPU_ms=28.951019
+Analysis_H2D_bytes=34617988
+Analysis_D2H_bytes=2000000
+Lanes_per_row=4
+Tune_H2D_bytes=9073620
+GPU_tune_ms=3.831920
+GPU_pipeline_ms=3.208286
+H2D_ms=2.854304
+GPU_kernel_ms=0.180768
+D2H_ms=0.160256
+GPU_full_ms=7.040206
+Speedup_full=4.112240
+Speedup_kernel=160.155665
+Target_100x=PASS (kernel)
+GPU_CPU_mismatches=0
+Generator_mismatches=0
+
+исходный, N=500000, запуск 3
+GPU: Tesla T4
+Input_layout=packed16
+SlotBytes=256 PayloadLimit=16..128 OverflowProbability=0.30 Seed=42
+Length  Limit  Excess  Status
+    10     58       0  OK
+    59     98       0  OK
+    38     33       5  OVERFLOW
+     7     22       0  OK
+    54     83       0  OK
+    13     18       0  OK
+   111    110       1  OVERFLOW
+    67     36      31  OVERFLOW
+    91     64      27  OVERFLOW
+    88     85       3  OVERFLOW
+Rows=500000 Capacity=256 BatchSize=500000 Batches=1
+Fits=350324 PotentialOverflow=149676
+FirstFlaggedRows: 3 7 8 10 11 15 16 19 25 29
+Packed_input_bytes=31617984
+CPU_ms=37.008841
+Analysis_H2D_bytes=34617988
+Analysis_D2H_bytes=2000000
+Lanes_per_row=4
+Tune_H2D_bytes=9073620
+GPU_tune_ms=5.528616
+GPU_pipeline_ms=3.251508
+H2D_ms=2.870112
+GPU_kernel_ms=0.191200
+D2H_ms=0.178048
+GPU_full_ms=8.780124
+Speedup_full=4.215070
+Speedup_kernel=193.560881
+Target_100x=PASS (kernel)
+GPU_CPU_mismatches=0
+Generator_mismatches=0
+
+исходный, N=1000000, запуск 1
+GPU: Tesla T4
+Input_layout=packed16
+SlotBytes=256 PayloadLimit=16..128 OverflowProbability=0.30 Seed=42
+Length  Limit  Excess  Status
+    10     58       0  OK
+    59     98       0  OK
+    38     33       5  OVERFLOW
+     7     22       0  OK
+    54     83       0  OK
+    13     18       0  OK
+   111    110       1  OVERFLOW
+    67     36      31  OVERFLOW
+    91     64      27  OVERFLOW
+    88     85       3  OVERFLOW
+Rows=1000000 Capacity=256 BatchSize=1000000 Batches=1
+Fits=700398 PotentialOverflow=299602
+FirstFlaggedRows: 3 7 8 10 11 15 16 19 25 29
+Packed_input_bytes=63179536
+CPU_ms=62.204250
+Analysis_H2D_bytes=69179540
+Analysis_D2H_bytes=4000000
+Lanes_per_row=2
+Tune_H2D_bytes=9073620
+GPU_tune_ms=5.189857
+GPU_pipeline_ms=6.390285
+H2D_ms=5.663136
+GPU_kernel_ms=0.403040
+D2H_ms=0.310560
+GPU_full_ms=11.580142
+Speedup_full=5.371631
+Speedup_kernel=154.337662
+Target_100x=PASS (kernel)
+GPU_CPU_mismatches=0
+Generator_mismatches=0
+
+исходный, N=1000000, запуск 2
+GPU: Tesla T4
+Input_layout=packed16
+SlotBytes=256 PayloadLimit=16..128 OverflowProbability=0.30 Seed=42
+Length  Limit  Excess  Status
+    10     58       0  OK
+    59     98       0  OK
+    38     33       5  OVERFLOW
+     7     22       0  OK
+    54     83       0  OK
+    13     18       0  OK
+   111    110       1  OVERFLOW
+    67     36      31  OVERFLOW
+    91     64      27  OVERFLOW
+    88     85       3  OVERFLOW
+Rows=1000000 Capacity=256 BatchSize=1000000 Batches=1
+Fits=700398 PotentialOverflow=299602
+FirstFlaggedRows: 3 7 8 10 11 15 16 19 25 29
+Packed_input_bytes=63179536
+CPU_ms=40.208839
+Analysis_H2D_bytes=69179540
+Analysis_D2H_bytes=4000000
+Lanes_per_row=4
+Tune_H2D_bytes=9073620
+GPU_tune_ms=4.355585
+GPU_pipeline_ms=6.342462
+H2D_ms=5.647360
+GPU_kernel_ms=0.375360
+D2H_ms=0.310112
+GPU_full_ms=10.698047
+Speedup_full=3.758521
+Speedup_kernel=107.120731
+Target_100x=PASS (kernel)
+GPU_CPU_mismatches=0
+Generator_mismatches=0
+
+исходный, N=1000000, запуск 3
+GPU: Tesla T4
+Input_layout=packed16
+SlotBytes=256 PayloadLimit=16..128 OverflowProbability=0.30 Seed=42
+Length  Limit  Excess  Status
+    10     58       0  OK
+    59     98       0  OK
+    38     33       5  OVERFLOW
+     7     22       0  OK
+    54     83       0  OK
+    13     18       0  OK
+   111    110       1  OVERFLOW
+    67     36      31  OVERFLOW
+    91     64      27  OVERFLOW
+    88     85       3  OVERFLOW
+Rows=1000000 Capacity=256 BatchSize=1000000 Batches=1
+Fits=700398 PotentialOverflow=299602
+FirstFlaggedRows: 3 7 8 10 11 15 16 19 25 29
+Packed_input_bytes=63179536
+CPU_ms=39.493340
+Analysis_H2D_bytes=69179540
+Analysis_D2H_bytes=4000000
+Lanes_per_row=4
+Tune_H2D_bytes=9073620
+GPU_tune_ms=3.921864
+GPU_pipeline_ms=6.332448
+H2D_ms=5.657120
+GPU_kernel_ms=0.353344
+D2H_ms=0.311232
+GPU_full_ms=10.254312
+Speedup_full=3.851389
+Speedup_kernel=111.770232
+Target_100x=PASS (kernel)
+GPU_CPU_mismatches=0
+Generator_mismatches=0
+
+длинные 4096, N=131072, запуск 1
+GPU: Tesla T4
+Input_layout=packed16
+Rows=131072 Capacity=4096 BatchSize=16384 Batches=8
+Fits=65557 PotentialOverflow=65515
+FirstFlaggedRows: 3 4 5 6 8 11 12 13 14 19
+Packed_input_bytes=402719680
+CPU_ms=219.485224
+Analysis_H2D_bytes=403506144
+Analysis_D2H_bytes=524288
+Lanes_per_row=32
+Tune_H2D_bytes=50478484
+GPU_tune_ms=15.853097
+GPU_pipeline_ms=35.103056
+H2D_ms=33.079905
+GPU_kernel_ms=1.678432
+D2H_ms=0.121728
+GPU_full_ms=50.956153
+Speedup_full=4.307335
+Speedup_kernel=130.768017
+Target_100x=PASS (kernel)
+GPU_CPU_mismatches=0
+Generator_mismatches=0
+
+длинные 4096, N=131072, запуск 2
+GPU: Tesla T4
+Input_layout=packed16
+Rows=131072 Capacity=4096 BatchSize=16384 Batches=8
+Fits=65557 PotentialOverflow=65515
+FirstFlaggedRows: 3 4 5 6 8 11 12 13 14 19
+Packed_input_bytes=402719680
+CPU_ms=212.729423
+Analysis_H2D_bytes=403506144
+Analysis_D2H_bytes=524288
+Lanes_per_row=32
+Tune_H2D_bytes=50478484
+GPU_tune_ms=15.932701
+GPU_pipeline_ms=35.062519
+H2D_ms=33.068704
+GPU_kernel_ms=1.681536
+D2H_ms=0.107168
+GPU_full_ms=50.995220
+Speedup_full=4.171556
+Speedup_kernel=126.508991
+Target_100x=PASS (kernel)
+GPU_CPU_mismatches=0
+Generator_mismatches=0
+
+длинные 4096, N=131072, запуск 3
+GPU: Tesla T4
+Input_layout=packed16
+Rows=131072 Capacity=4096 BatchSize=16384 Batches=8
+Fits=65557 PotentialOverflow=65515
+FirstFlaggedRows: 3 4 5 6 8 11 12 13 14 19
+Packed_input_bytes=402719680
+CPU_ms=222.690594
+Analysis_H2D_bytes=403506144
+Analysis_D2H_bytes=524288
+Lanes_per_row=32
+Tune_H2D_bytes=50478484
+GPU_tune_ms=16.073723
+GPU_pipeline_ms=35.296574
+H2D_ms=33.298464
+GPU_kernel_ms=1.686464
+D2H_ms=0.102176
+GPU_full_ms=51.370297
+Speedup_full=4.335007
+Speedup_kernel=132.045863
+Target_100x=PASS (kernel)
+GPU_CPU_mismatches=0
+Generator_mismatches=0

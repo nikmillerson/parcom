@@ -1,0 +1,27 @@
+Малый снимок
+GPU=Tesla T4
+process_grid=1 blocks x 11 threads
+ssdt_grid=1 blocks x 5 threads
+GPU_with_transfers_ms=196.433
+GPU_CPU_mismatches=0
+PID=0 PPID=0 Idle: PPID_ZERO EXPECTED_ROOT
+PID=4 PPID=0 System: PPID_ZERO EXPECTED_ROOT
+PID=310 PPID=0 NeCuRs_test.exe: NAME:necurs PPID_ZERO
+PID=320 PPID=888 worker.exe: PARENT_MISSING
+PID=330 PPID=330 loop.exe: SELF_PARENT
+PID=340 PPID=350 pair_a.exe: PARENT_PAIR_CYCLE
+PID=350 PPID=340 pair_b.exe: PARENT_PAIR_CYCLE
+PID=360 PPID=200 child.exe: PARENT_NEWER
+SSDT[2] 0x10001200 -> 0x10001300
+SSDT[4] 0x10001400 -> 0x0
+Processes=11 Suspicious=6 ZeroPPID=3 SSDT_entries=5 SSDT_changed=2
+CPU_ms=0.001678
+
+Большой снимок
+GPU=Tesla T4
+process_grid=40 blocks x 1024 threads
+ssdt_grid=1 blocks x 1024 threads
+GPU_with_transfers_ms=161.882
+GPU_CPU_mismatches=0
+Processes=200000 Suspicious=199 ZeroPPID=200 SSDT_entries=1024 SSDT_changed=4
+CPU_ms=18.9119

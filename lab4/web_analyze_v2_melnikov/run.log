@@ -1,0 +1,11 @@
+GPU=Tesla T4 Rows=100000 Blocks=391 ThreadsPerBlock=256
+EndToEndThroughput=214569.251305 rows/s
+CPUSeconds=0.043765 KernelAndSyncSeconds=0.004987 GPUWithCopiesSeconds=0.008577
+Throughput=11659617.067860 rows/s (GPU with copies)
+CPU_GPU_MATCH=PASS
+Results: results.txt
+TP=54540 TN=45460 FP=0 FN=0 CorrectType=100000/100000
+Precision=100.000000% Recall=100.000000% F1=100.000000%
+RequirementsOnThisDataset=PASS
+
+ExitCode=0
