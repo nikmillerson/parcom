@@ -1,0 +1,146 @@
+<!doctype html><html lang="ru"><meta charset="utf-8"><title>Проверка транзакций</title>
+<style>
+body{font:16px system-ui,sans-serif;color:#182b38;max-width:1200px;margin:2rem auto;padding:0 1rem}
+table{border-collapse:collapse;margin:1rem 0}td,th{padding:.4rem .55rem;border-bottom:1px solid #ccd6dc}
+td{text-align:right;white-space:nowrap}th,.trends td{text-align:left}thead{background:#e8f0f3}i{display:inline-block;height:.8rem}
+.alarm{background:#ad5017}.fraud{background:#226884}
+</style><h1>Проверка транзакций</h1><h2>Операции по типам</h2>
+<p>Тревога — это проверка или блокировка. Ложная тревога — сигнал по обычной операции;
+пропуск — разрешённая операция с меткой мошенничества.</p>
+<table><thead><tr><th>Тип</th><th>Всего</th><th>Разрешено</th><th>На проверку</th>
+<th>Блокировка</th><th>По метке</th><th>Ложные тревоги</th><th>Пропуски</th>
+<th>Сумма всех операций</th><th>Сумма по метке</th></tr></thead><tbody>
+<tr><th>CASH_IN</th><td>1399284</td><td>1399284</td><td>0</td><td>0</td><td>0</td><td>0</td><td>0</td><td>236 367 391 912.46</td><td>0.00</td></tr>
+<tr><th>CASH_OUT</th><td>2237500</td><td>2233401</td><td>4099</td><td>0</td><td>4116</td><td>24</td><td>41</td><td>394 412 995 224.49</td><td>5 989 202 243.83</td></tr>
+<tr><th>DEBIT</th><td>41432</td><td>41432</td><td>0</td><td>0</td><td>0</td><td>0</td><td>0</td><td>227 199 221.28</td><td>0.00</td></tr>
+<tr><th>PAYMENT</th><td>2151495</td><td>2151495</td><td>0</td><td>0</td><td>0</td><td>0</td><td>0</td><td>28 093 371 138.37</td><td>0.00</td></tr>
+<tr><th>TRANSFER</th><td>532909</td><td>493314</td><td>39595</td><td>0</td><td>4097</td><td>35505</td><td>7</td><td>485 291 987 263.17</td><td>6 067 213 184.01</td></tr>
+<tr><th>Итого</th><td>6362620</td><td>6318926</td><td>43694</td><td>0</td><td>8213</td><td>35529</td><td>48</td><td>1 144 392 944 759.77</td><td>12 056 415 427.84</td></tr>
+</tbody></table><h2>Как менялось число срабатываний</h2>
+<p>В обеих колонках одинаковый масштаб: самая длинная полоска равна наибольшему дневному значению.</p>
+<table class="trends"><thead><tr><th>День</th><th>Тревоги</th><th>По метке isFraud</th></tr></thead><tbody>
+<tr><th>1</th>
+<td><i class="alarm" style="width:36.8px"></i> 2196</td>
+<td><i class="fraud" style="width:4.5px"></i> 271</td>
+</tr>
+<tr><th>2</th>
+<td><i class="alarm" style="width:22.0px"></i> 1315</td>
+<td><i class="fraud" style="width:5.2px"></i> 309</td>
+</tr>
+<tr><th>3</th>
+<td><i class="alarm" style="width:5.2px"></i> 310</td>
+<td><i class="fraud" style="width:5.2px"></i> 310</td>
+</tr>
+<tr><th>4</th>
+<td><i class="alarm" style="width:6.4px"></i> 379</td>
+<td><i class="fraud" style="width:4.4px"></i> 262</td>
+</tr>
+<tr><th>5</th>
+<td><i class="alarm" style="width:4.7px"></i> 283</td>
+<td><i class="fraud" style="width:4.2px"></i> 252</td>
+</tr>
+<tr><th>6</th>
+<td><i class="alarm" style="width:26.8px"></i> 1598</td>
+<td><i class="fraud" style="width:3.8px"></i> 228</td>
+</tr>
+<tr><th>7</th>
+<td><i class="alarm" style="width:23.9px"></i> 1426</td>
+<td><i class="fraud" style="width:4.6px"></i> 272</td>
+</tr>
+<tr><th>8</th>
+<td><i class="alarm" style="width:30.3px"></i> 1809</td>
+<td><i class="fraud" style="width:4.7px"></i> 278</td>
+</tr>
+<tr><th>9</th>
+<td><i class="alarm" style="width:20.1px"></i> 1201</td>
+<td><i class="fraud" style="width:4.3px"></i> 255</td>
+</tr>
+<tr><th>10</th>
+<td><i class="alarm" style="width:36.1px"></i> 2154</td>
+<td><i class="fraud" style="width:4.7px"></i> 282</td>
+</tr>
+<tr><th>11</th>
+<td><i class="alarm" style="width:20.3px"></i> 1212</td>
+<td><i class="fraud" style="width:4.4px"></i> 262</td>
+</tr>
+<tr><th>12</th>
+<td><i class="alarm" style="width:34.9px"></i> 2081</td>
+<td><i class="fraud" style="width:5.0px"></i> 298</td>
+</tr>
+<tr><th>13</th>
+<td><i class="alarm" style="width:160.0px"></i> 9544</td>
+<td><i class="fraud" style="width:4.1px"></i> 242</td>
+</tr>
+<tr><th>14</th>
+<td><i class="alarm" style="width:100.7px"></i> 6005</td>
+<td><i class="fraud" style="width:4.1px"></i> 246</td>
+</tr>
+<tr><th>15</th>
+<td><i class="alarm" style="width:50.7px"></i> 3027</td>
+<td><i class="fraud" style="width:4.2px"></i> 250</td>
+</tr>
+<tr><th>16</th>
+<td><i class="alarm" style="width:40.8px"></i> 2431</td>
+<td><i class="fraud" style="width:4.2px"></i> 252</td>
+</tr>
+<tr><th>17</th>
+<td><i class="alarm" style="width:30.2px"></i> 1804</td>
+<td><i class="fraud" style="width:5.4px"></i> 320</td>
+</tr>
+<tr><th>18</th>
+<td><i class="alarm" style="width:5.6px"></i> 337</td>
+<td><i class="fraud" style="width:4.5px"></i> 268</td>
+</tr>
+<tr><th>19</th>
+<td><i class="alarm" style="width:4.7px"></i> 281</td>
+<td><i class="fraud" style="width:4.3px"></i> 256</td>
+</tr>
+<tr><th>20</th>
+<td><i class="alarm" style="width:5.6px"></i> 332</td>
+<td><i class="fraud" style="width:4.0px"></i> 236</td>
+</tr>
+<tr><th>21</th>
+<td><i class="alarm" style="width:7.3px"></i> 435</td>
+<td><i class="fraud" style="width:4.6px"></i> 272</td>
+</tr>
+<tr><th>22</th>
+<td><i class="alarm" style="width:9.7px"></i> 577</td>
+<td><i class="fraud" style="width:4.3px"></i> 256</td>
+</tr>
+<tr><th>23</th>
+<td><i class="alarm" style="width:6.0px"></i> 357</td>
+<td><i class="fraud" style="width:3.6px"></i> 216</td>
+</tr>
+<tr><th>24</th>
+<td><i class="alarm" style="width:5.3px"></i> 314</td>
+<td><i class="fraud" style="width:4.7px"></i> 280</td>
+</tr>
+<tr><th>25</th>
+<td><i class="alarm" style="width:6.5px"></i> 390</td>
+<td><i class="fraud" style="width:4.0px"></i> 240</td>
+</tr>
+<tr><th>26</th>
+<td><i class="alarm" style="width:5.0px"></i> 299</td>
+<td><i class="fraud" style="width:4.6px"></i> 272</td>
+</tr>
+<tr><th>27</th>
+<td><i class="alarm" style="width:4.9px"></i> 292</td>
+<td><i class="fraud" style="width:4.7px"></i> 280</td>
+</tr>
+<tr><th>28</th>
+<td><i class="alarm" style="width:5.8px"></i> 343</td>
+<td><i class="fraud" style="width:4.2px"></i> 248</td>
+</tr>
+<tr><th>29</th>
+<td><i class="alarm" style="width:7.1px"></i> 423</td>
+<td><i class="fraud" style="width:4.4px"></i> 260</td>
+</tr>
+<tr><th>30</th>
+<td><i class="alarm" style="width:4.5px"></i> 270</td>
+<td><i class="fraud" style="width:4.5px"></i> 268</td>
+</tr>
+<tr><th>31</th>
+<td><i class="alarm" style="width:4.5px"></i> 269</td>
+<td><i class="fraud" style="width:4.6px"></i> 272</td>
+</tr>
+</tbody></table></html>
